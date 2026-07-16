@@ -1,0 +1,181 @@
+Title,Body,Epic,Owner,Path,Status,Priority,Size,Labels
+"Define wire protocol: message framing over TCP","Specify the length-prefixed framing format, message header (type, length, sequence), and the byte-level encoding used by every CoreStack message. Deliverable: protocol spec doc committed to repo.
+
+Acceptance: spec covers framing, message types, error codes, and versioning. Reviewed by all three members before implementation starts.",Networking core,Viet Minh,corestack/net/,Todo,P0,M,"core,networking,spec"
+"Implement client/server connection lifecycle","Accept, handshake, heartbeat, graceful close, and abnormal disconnect detection over raw TCP.
+
+Acceptance: server accepts N concurrent clients; client detects server death within heartbeat timeout; both sides clean up state on close.",Networking core,Viet Minh,corestack/net/,Todo,P0,L,"core,networking"
+"Implement message serialisation/deserialisation","Encode and decode all protocol message types per the wire spec. Handle partial reads and coalesced writes.
+
+Acceptance: round-trip tests for every message type; fuzz test with truncated and oversized frames does not crash the server.",Networking core,Viet Minh,corestack/net/,Todo,P0,M,"core,networking"
+"Expose network API (timeouts, error codes)","Public API surface consumed by both applications: send, receive, broadcast, per-call timeouts, and a documented error code enum.
+
+Acceptance: both ASCII game and Tetris compile against this API without touching sockets directly. API documented in docs/corestack/.",Networking core,Viet Minh,corestack/net/,Todo,P0,M,"core,networking,api"
+"Implement session/room protocol messages","Room create, join, leave, kick, config update, and state broadcast messages on top of the framing layer.
+
+Acceptance: supports UC1-UC6 and UC10-UC11 message flows end to end.",Networking core,Viet Minh,corestack/net/,Todo,P0,L,"core,networking"
+"Write CoreStack API notes","Public API surface documentation for net, security, and logging cores, consumed by both applications.
+
+Acceptance: docs/corestack/ describes every public entry point; Hongqing and Zhan Kang can build against it without reading the implementation.",Networking core,Viet Minh,docs/corestack/,Todo,P1,M,"core,docs,spec"
+"Implement player authentication into a session","Login and credential verification at the protocol level, producing an authenticated session bound to a connection.
+
+Acceptance: unauthenticated connections cannot join rooms; session survives across room join/leave.",Security core,Viet Minh,corestack/security/,Todo,P0,L,"core,security"
+"Implement key exchange","Key exchange handshake performed at connection setup, before any game traffic.
+
+Acceptance: keys negotiated per connection; handshake failure closes the connection with a defined error code.",Security core,Viet Minh,corestack/security/,Todo,P0,L,"core,security"
+"Implement channel encryption for game traffic","Encrypt framed messages after key exchange completes.
+
+Acceptance: captured traffic is not plaintext; throughput acceptable for real-time rounds.",Security core,Viet Minh,corestack/security/,Todo,P0,L,"core,security"
+"Write key/credential storage notes","Where credentials, keys, and certificates live, how they are accessed, and what the threat model assumes.
+
+Acceptance: decision recorded in docs/corestack/; no secrets committed to the repo.",Security core,Viet Minh,docs/corestack/,Todo,P1,S,"core,security,spec"
+"Define structured log format","Common leveled, structured format shared by both applications. Fields: timestamp, level, component, session/room ID, event.
+
+Acceptance: format documented; both applications emit conforming lines.",Logging & diagnostics core,Viet Minh,corestack/logging/,Todo,P1,S,"core,logging,spec"
+"Implement logging of connection events and protocol errors","Emit structured logs for connect, disconnect, handshake failure, malformed frame, and timeout.
+
+Acceptance: a failed handshake and a malformed frame each produce a distinct, greppable log line.",Logging & diagnostics core,Viet Minh,corestack/logging/,Todo,P1,M,"core,logging"
+"Implement logging of game-state transitions","Log room phase changes, round starts/ends, and thread assignment for debugging both applications.
+
+Acceptance: a full game's phase transitions are reconstructable from logs alone.",Logging & diagnostics core,Viet Minh,corestack/logging/,Todo,P1,M,"core,logging"
+"UC1: Create Room","Host creates a room with a generated room code and default configuration; host is added and shown the room view in waiting status.
+
+Acceptance: happy path plus internal-error alternative flow (server fails to create room -> host sees error, returns to main menu).
+
+Note: spans corestack/net/ (protocol) and corestack/server/ (room creation). Coordinate with Hongqing on the server-side handler.",ASCII game application,Viet Minh,corestack/net/,Todo,P0,M,"app,ascii-game,use-case"
+"UC2: Configure Room","Host adjusts game settings, max players, and visibility while room is in waiting status. Server verifies host, validates config, broadcasts update.
+
+Acceptance: invalid-config and not-host alternative flows both reject correctly and leave previous config in effect.
+
+Note: spans corestack/net/ (protocol) and corestack/server/ (validation, broadcast). Coordinate with Hongqing.",ASCII game application,Viet Minh,corestack/net/,Todo,P1,M,"app,ascii-game,use-case"
+"Implement client/server process model skeleton","The common process/threading model both applications inherit: event loop, per-connection handling, and shared state access patterns.
+
+Acceptance: Tetris and ASCII game both start from this skeleton with no duplicated process management code.",Server & persistence,Hongqing,corestack/server/,Todo,P0,L,"core,skeleton"
+"Design database schema: accounts, rooms, threads","Schema for accounts, room/session records, and completed game threads (prompts + drawings in order) for the gallery.
+
+Acceptance: schema committed; supports gallery retrieval (UC9) and survives server restart.",Server & persistence,Hongqing,corestack/db/,Todo,P1,M,"core,database,spec"
+"Implement persistence layer","CRUD operations against the schema, connection handling, and transaction boundaries for room state and thread writes.
+
+Acceptance: threads written during a game are readable by the gallery after a server restart.",Server & persistence,Hongqing,corestack/db/,Todo,P1,L,"core,database"
+"Implement room/session handling (server-side)","Server-side room lifecycle: creation, membership, host tracking, config validation, and state broadcast. The server half of UC1-UC6 and UC10-UC11.
+
+Acceptance: room state is authoritative on the server; all clients converge on the same view after any membership change.",Server & persistence,Hongqing,corestack/server/,Todo,P0,L,"core,server"
+"Write server and TUI design notes","Design documentation for the process model, persistence layer, and TUI architecture.
+
+Acceptance: committed to docs/; covers the server event loop, schema rationale, and TUI rendering approach.",Server & persistence,Hongqing,docs/,Todo,P1,M,"docs,spec,server"
+"UC3: View Room List","Player opens room list; client requests public rooms; server returns joinable rooms.
+
+Acceptance: unable-to-load alternative flow shows error and stays on current page.",ASCII game application,Hongqing,apps/ascii-game/tui/,Todo,P1,S,"app,ascii-game,use-case"
+"UC4: Join Room","Player joins via room code or list selection. Server checks room exists, not full, not in progress.
+
+Acceptance: all three alternative flows (not found, full, already started) show the correct error and return the player to the room list. Matches the UC4 sequence diagram.",ASCII game application,Hongqing,apps/ascii-game/tui/,Todo,P0,M,"app,ascii-game,use-case"
+"UC5: Kick Player","Host removes a non-host player. Server verifies host and target presence, applies Disconnection Handling if a round is in progress, notifies target, broadcasts updated state.
+
+Acceptance: target-already-gone and not-host alternative flows both reject cleanly. Matches the UC5 sequence diagram.
+
+Note: depends on Disconnection Handling (Zhan Kang) for the mid-round path.",ASCII game application,Hongqing,apps/ascii-game/tui/,Todo,P1,M,"app,ascii-game,use-case"
+"UC6: Start Game","Host starts game. Server verifies host, player count, and waiting status; initialises round counter, thread assignment, timers; moves room to first prompt round.
+
+Acceptance: not-enough-players, already-in-progress, and not-host alternative flows all reject with the correct error.
+
+Note: hands off to the round/turn state machine (Zhan Kang) once the room enters round 1.",ASCII game application,Hongqing,apps/ascii-game/tui/,Todo,P0,M,"app,ascii-game,use-case"
+"Build room/lobby views and player list","Room view showing room info, room code, player list, and waiting status. Live updates on broadcast.
+
+Acceptance: joins, leaves, and kicks reflect in every connected client's list.",ASCII game application,Hongqing,apps/ascii-game/tui/,Todo,P1,M,"app,ascii-game,tui"
+"Build login and sign-up screens","TUI account creation and login screens wired to the security core's authentication.
+
+Acceptance: new account persists; login failure shows an error without crashing the client.",ASCII game application,Hongqing,apps/ascii-game/tui/,Todo,P1,M,"app,ascii-game,tui"
+"Build prompt input and waiting-state UI","Prompt entry screen, round timer display, and the waiting message shown until all players submit or the round ends.
+
+Acceptance: timer visibly counts down; waiting state clears on round transition.",ASCII game application,Hongqing,apps/ascii-game/tui/,Todo,P1,M,"app,ascii-game,tui"
+"Build ASCII drawing canvas (TUI rendering)","Character-grid canvas with cursor movement, character placement, and erase. Uses ANSI escape sequences for rendering.
+
+Acceptance: drawing is responsive at target grid size; canvas serialises to the format the game logic expects.
+
+Note: rendering is TUI (Hongqing); the submission/thread semantics are game logic (Zhan Kang, UC8). Agree the canvas data format between you early.",ASCII game application,Hongqing,apps/ascii-game/tui/,Todo,P0,L,"app,ascii-game,tui"
+"Build gallery navigation UI","Thread-by-thread display of prompts and drawings in order with next/previous controls.
+
+Acceptance: navigates all threads; renders missing steps as marked gaps. Matches the UC9 sequence diagram.
+
+Note: rendering is TUI (Hongqing); thread loading and gap semantics are game logic (Zhan Kang, UC9).",ASCII game application,Hongqing,apps/ascii-game/tui/,Todo,P1,M,"app,ascii-game,tui"
+"UC7: Submit Prompt","Player submits a text prompt for the current round; server records it against the assigned thread.
+
+Acceptance: timeout-while-connected auto-submits current input as-is (blank allowed); no-longer-in-room records empty per Disconnection Handling. These two paths are distinct.",ASCII game application,Zhan Kang,apps/ascii-game/game/,Todo,P0,M,"app,ascii-game,use-case"
+"UC8: Submit ASCII Picture","Player creates and submits an ASCII drawing for the current round; server records it against the assigned thread.
+
+Acceptance: timeout-while-connected auto-submits current drawing as-is; no-longer-in-room records blank. Last non-empty prompt in thread is shown if available. Matches the UC8 sequence diagram.",ASCII game application,Zhan Kang,apps/ascii-game/game/,Todo,P0,L,"app,ascii-game,use-case"
+"UC9: View Gallery","After the final round, room enters gallery phase; system loads threads and shows them in order with next/previous navigation.
+
+Acceptance: missing-data flow marks gaps rather than failing; gallery-load-failure shows an error. Gallery persists until player leaves or host ends game.",ASCII game application,Zhan Kang,apps/ascii-game/game/,Todo,P1,M,"app,ascii-game,use-case"
+"UC10: Leave Room","Player leaves voluntarily. Server removes them, applies Disconnection Handling if mid-round, reassigns host if needed, broadcasts state.
+
+Acceptance: sole-player-leaves deletes the room and invalidates the code; host-leaves reassigns host before broadcasting.
+
+Note: not in any member's stated UC range. Owner assumed from the Disconnection Handling dependency; confirm with the team.",ASCII game application,Zhan Kang,apps/ascii-game/game/,Todo,P1,M,"app,ascii-game,use-case,unassigned-in-spec"
+"UC11: End Game","Host ends game at any point, returning room to waiting lobby. Server halts game, discards in-progress round data, sets status to waiting, broadcasts.
+
+Acceptance: not-host alternative flow rejects. Room membership unchanged.
+
+Note: not in any member's stated UC range. Owner assumed from the state machine dependency; confirm with the team.",ASCII game application,Zhan Kang,apps/ascii-game/game/,Todo,P1,S,"app,ascii-game,use-case,unassigned-in-spec"
+"Implement Disconnection Handling (shared)","Cross-cutting behaviour referenced by UC5, UC7, UC8, UC10. Player no longer in room mid-round -> record empty/blank immediately rather than waiting for the timer. Outside an active round -> ordinary leave. Host disconnect -> random new host. Last player -> delete room, invalidate code.
+
+Acceptance: the timeout path and the left-the-room path are demonstrably separate code paths, per the spec's explicit distinction.
+
+Note: UC5 (Hongqing) depends on this. Land it before UC5 goes in.",ASCII game application,Zhan Kang,apps/ascii-game/game/,Todo,P0,L,"app,ascii-game,cross-cutting"
+"Decide: reconnection handling (spec gap)","The spec states it is not yet specified whether disconnection due to connection loss will be handled. Decide, document, and either implement or explicitly record as out of scope.
+
+Acceptance: a written decision exists in docs/ before the round/turn state machine is finalised.",ASCII game application,Zhan Kang,docs/,Todo,P1,S,"app,ascii-game,decision,spec-gap"
+"Implement round/turn state machine","Odd rounds = prompt, even rounds = drawing. Rounds = starting player count. Minimum 1 player (degenerate case). Drives phase transitions and timers.
+
+Acceptance: a full game with N players runs N rounds and terminates in gallery phase.",ASCII game application,Zhan Kang,apps/ascii-game/game/,Todo,P0,L,"app,ascii-game,game-logic"
+"Implement thread rotation","Threads = starting player count. Pass order predetermined before round 1 so each player works each thread exactly once. Thread passed to an absent player receives an empty submission instead.
+
+Acceptance: with N players, no player sees the same thread twice; absent-player thread gets an empty entry.",ASCII game application,Zhan Kang,apps/ascii-game/game/,Todo,P0,L,"app,ascii-game,game-logic"
+"Implement artifact selection for display","Show the last non-empty submission of the appropriate type: drawing on odd rounds, prompt on even rounds. Show nothing if no such artifact exists.
+
+Acceptance: a thread with gaps still surfaces the correct most-recent artifact of the right type.",ASCII game application,Zhan Kang,apps/ascii-game/game/,Todo,P1,M,"app,ascii-game,game-logic"
+"Implement client-side session and state handling","Client-side connection to the server, session lifecycle, and local mirror of room/game state that the TUI renders.
+
+Acceptance: client state converges on server broadcasts; TUI reads from this layer rather than the socket.",ASCII game application,Zhan Kang,apps/ascii-game/client/,Todo,P0,L,"app,ascii-game,client"
+"Code refactoring: extract shared logic into CoreStack","Pull duplicated logic out of the ASCII game and into the shared template so Tetris genuinely reuses it. This is the evidence that CoreStack supports more than one application.
+
+Acceptance: measurable reduction in duplicated code; both applications build against the same core.",ASCII game application,Zhan Kang,apps/ascii-game/,Todo,P1,L,"app,ascii-game,refactor"
+"Port Tetris server onto CoreStack template","Rebuild the multiplayer Tetris server on the shared networking, security, logging, and skeleton libraries.
+
+Acceptance: Tetris runs with zero application-specific socket or crypto code. Proves the template is reusable.
+
+Note: Tetris has no owner in the revised allocation table. Assigned to Viet Minh by continuity with the previous split; confirm with the team.",Tetris application,Viet Minh,apps/tetris/,Todo,P0,L,"app,tetris,unassigned-in-spec"
+"Implement Tetris concurrency and synchronization","The concurrency, IPC, and synchronization work that exercises the CSE/OS concepts most directly. Shared game state across multiple client threads/processes.
+
+Acceptance: no data races under concurrent piece drops; documented synchronization primitives used.
+
+Note: Tetris has no owner in the revised allocation table. Confirm with the team.",Tetris application,Viet Minh,apps/tetris/,Todo,P0,L,"app,tetris,concurrency,unassigned-in-spec"
+"Implement Tetris game loop and multiplayer state sync","Server-authoritative game loop broadcasting board state to all clients in a room.
+
+Acceptance: two clients see consistent board state; tick rate stable under load.
+
+Note: Tetris has no owner in the revised allocation table. Confirm with the team.",Tetris application,Viet Minh,apps/tetris/,Todo,P1,L,"app,tetris,unassigned-in-spec"
+"Write use case diagram","Diagram covering UC1-UC11 with actors (Player, Player-as-host).
+
+Acceptance: committed to repo and embedded in the meeting report.",Documentation,Zhan Kang,docs/,Done,P1,S,"docs,diagram"
+"Write domain class diagram","Domain model: Room, Player, Game, Thread, Submission (Prompt/Drawing), Configuration.
+
+Acceptance: committed to repo and embedded in the meeting report.",Documentation,Zhan Kang,docs/,Done,P1,S,"docs,diagram"
+"Write sequence diagrams (UC4, UC5, UC8, UC9)","Sequence diagrams for Join Room, Kick Player, Draw ASCII Picture, and View Gallery.
+
+Acceptance: committed to repo and embedded in the meeting report.",Documentation,Zhan Kang,docs/,Done,P1,M,"docs,diagram"
+"Write personas","Persona set accompanying the use cases, per the report deliverable.
+
+Acceptance: committed to repo and embedded in the meeting report.",Documentation,Zhan Kang,docs/,Todo,P0,S,"docs,submission"
+"Record and insert demo video link","The report has a placeholder where the video link belongs.
+
+Acceptance: link inserted, video accessible to graders.",Documentation,Zhan Kang,docs/,Todo,P0,S,"docs,submission"
+"Fix truncated sentence in Overview","The Overview ends mid-sentence: 'At the end of the game, .'
+
+Acceptance: sentence completed (presumably describing the gallery reveal).",Documentation,Zhan Kang,docs/,Todo,P0,XS,"docs,bug"
+"Ensure Git commit attribution is clean per member","Commit attribution is the primary verifiable artefact for grading workload distribution. Verify each member's commits carry their correct identity and that work lands under the owned module paths.
+
+Acceptance: git shortlog -sne shows three distinct, correctly-attributed contributors; commits under each path map to the stated owner in the allocation table.",Documentation,Zhan Kang,docs/,Todo,P0,S,"docs,grading,process"
+"Agree module path structure before first commit","The allocation table assigns ownership by source path. Those paths need to exist and be agreed before anyone commits, or attribution-by-path breaks.
+
+Acceptance: corestack/{net,security,logging,server,db}/, apps/ascii-game/{client,game,tui}/, apps/tetris/, docs/corestack/ all exist as directories on main.",Documentation,Zhan Kang,docs/,Todo,P0,XS,"docs,process,grading"

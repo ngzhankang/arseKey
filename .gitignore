@@ -1,0 +1,12 @@
+/build/
+*.o
+*.d
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+*.out
+*.log
+core
+
