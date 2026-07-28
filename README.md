@@ -1,5 +1,12 @@
 # arseKey
 
+Project instructions — layout, build targets, backlog tooling, conventions —
+live in [AGENTS.md](AGENTS.md), the tool-agnostic file every coding agent on
+this repo reads. `CLAUDE.md` is a stub that imports it; Claude-Code-specific
+config (the C review subagent, `/build` `/test` `/self-test` commands, C style
+and git-hygiene rules, permissions) lives in `.claude/` and is documented in
+AGENTS.md.
+
 ## Building in Docker
 
 The repo ships a `Dockerfile` (Debian + GNU C toolchain: `gcc`, `make`, `gdb`,

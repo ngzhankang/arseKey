@@ -11,6 +11,8 @@ libs/                      # draw_canvas, draw_protocol, draw_room, sifmt, templ
 apps/                      # draw_guess (client), draw_guess_server, template (skeleton)
 architecture/ , architecture/en/   # Design docs (originals + English mirror under en/)
 backlog/                   # Backlog tooling (see below)
+.claude/                   # Claude Code config: agents/, commands/, rules/, settings.json (see below)
+Dockerfile, .github/       # Toolchain container + CI that publishes it to GHCR
 database/                  # Empty placeholder
 build/                     # Generated output (git-ignored)
 ```
@@ -19,7 +21,7 @@ This is a small C project workspace holding several experimental C libraries plu
 
 ## What this repo is
 
-This is the working repo for **arseKey** (a.k.a. CoreStack ESC), a SUTD Term 5 group project. It holds the C libraries (`libs/`), the applications built on them (`apps/` — the draw-and-guess client and server), the shared base layer (`include/tg/`), the Make-based build system, design docs (`architecture/`), and the backlog tooling (`backlog/`). `database/` is an empty placeholder.
+This is the working repo for **arseKey** (a.k.a. CoreStack ESC), a SUTD Term 5 group project. It holds the C libraries (`libs/`), the applications built on them (`apps/` — the draw-and-guess client and server), the shared base layer (`include/tg/`), the Make-based build system, design docs (`architecture/`), the backlog tooling (`backlog/`), and the agent tooling (`.claude/`). `database/` is an empty placeholder.
 
 ## Build
 
@@ -70,6 +72,35 @@ Key behaviours to preserve when editing:
 - **Resumable / idempotent.** Each created issue's title→URL is recorded in `backlog/.created.json`; titles already present are skipped, so a mid-run failure never produces duplicates. Keep `.created.json` under version control — it is the run state, not a throwaway cache. Titles are the dedupe key, so changing a CSV `Title` after a run creates a *new* issue rather than updating the old one.
 - **CSV is the source of truth.** Columns: `Title, Body, Epic, Owner, Status, Priority, Size, Labels`. `Labels` is a comma-separated list per row; every label used there must exist in the `LABELS` dict in `populate-board.py` (label creation is driven by that dict, not by the CSV). The Epic/Owner/Priority/Size fields are appended into the issue body as a markdown footer; Status is not applied by the script — board fields are set manually in the Project UI afterward.
 - On any `gh` failure the loop **breaks** (not continues) so state stays consistent for a clean resume.
+
+## Agent tooling (`.claude/`)
+
+This file is the tool-agnostic instruction set; `CLAUDE.md` is a stub that
+imports it so Claude Code picks it up. Everything Claude-Code-specific lives in
+`.claude/`:
+
+- **`rules/c-conventions.md`** — the authoritative C style guide (formatting,
+  `Tg`/`Dg`-prefixed naming, `TgResult` error handling, types/literals,
+  portability). Scoped to `**/*.c` and `**/*.h`, so it loads only when C files
+  are in play. Put C style guidance here, not in this file.
+- **`rules/git-hygiene.md`** — commit attribution is graded per member, so never
+  change author identity or add co-authors unasked; commit/push only when asked;
+  branch off `main` rather than committing to it.
+- **`agents/c-reviewer.md`** — a review subagent for changes under `libs/` or
+  `apps/`. It loads `c-conventions.md` itself (subagents don't inherit session
+  rules), reviews the working diff for memory safety → error handling →
+  conventions → portability → test coverage, verifies by running `make test` in
+  the container, and reports Blocking / Should-fix / Nit without editing code.
+- **`commands/`** — slash commands that run the build in the toolchain container,
+  since the host path has spaces (see the caveat above): `/build`
+  (`make`), `/test` (`make test`), `/self-test` (both apps' `--self-test`). Each
+  builds the image first if it's missing.
+- **`settings.json`** — permission allowlist (make/gcc/clang/gdb/valgrind,
+  docker build+run, read-only git plus `git add`, edits confined to `libs/`,
+  `apps/`, `include/`) and a deny list (`rm -rf`, reading `.env*`).
+
+When adding tooling here, keep the split: portable project knowledge goes in
+`AGENTS.md`, Claude-Code-specific mechanics go in `.claude/`.
 
 ## Working conventions
 
