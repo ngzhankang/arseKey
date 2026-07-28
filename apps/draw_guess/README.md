@@ -1,6 +1,6 @@
 # draw_guess architecture prototype
 
-This is the first vertical slice implemented from the repo-root `game_spec.md`, `memo.md`, and `arch_rough_sketch.png`. It is not a complete game; it is runnable code that validates the following boundaries:
+This is the first vertical slice implemented from `architecture/en/game_spec.md`, `architecture/en/memo.md`, and `architecture/arch_rough_sketch.png`. It is not a complete game; it is runnable code that validates the following boundaries:
 
 - The client Shell owns a fixed set of nine persistent page slots; pages only submit commands.
 - The offline canvas and the online room are held by separate Contexts.

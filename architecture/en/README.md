@@ -1,6 +1,6 @@
 # ASCII Draw-and-Guess Architecture
 
-[中文](../README.md)
+[中文](../zh/README.md)
 
 ## 1. Current conclusion
 

@@ -1,6 +1,6 @@
 # Architecture Implementation Review
 
-[中文](../evaluation.md)
+[中文](../zh/evaluation.md)
 
 ## 1. Conclusion
 

@@ -1,6 +1,6 @@
 # Client ↔ Server Interaction Flows
 
-[中文](../flows.md)
+[中文](../zh/flows.md)
 
 ## 1. Interaction principles
 

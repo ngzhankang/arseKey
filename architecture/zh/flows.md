@@ -1,6 +1,6 @@
 # Client ↔ Server 交互流程
 
-[English](en/flows.md)
+[English](../en/flows.md)
 
 ## 1. 交互总原则
 

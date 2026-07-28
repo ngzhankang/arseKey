@@ -106,3 +106,30 @@ When adding tooling here, keep the split: portable project knowledge goes in
 
 - The board maps to the coursework structure: epics for the shared **CoreStack** networking/persistence/crypto/logging layer, per-use-case issues (`UC1`–`UC11`), the Tetris port that reuses CoreStack, and deliverable/docs/process issues. Keep new backlog items consistent with that scheme.
 - Commit attribution matters for grading (see backlog issue "Ensure Git commit attribution is clean per member") — be careful with author identity on commits.
+
+## Use Case Specifications
+
+- Use case specifications are stored in `architecture/use-cases/`.
+- Only read the file(s) relevant to the current task. Avoid loading all use cases unless the task spans multiple features.
+- A **thread** is defined as a sequence of alternating prompts and ASCII drawings that begins with an initial prompt and is passed between players over the course of the game.
+
+## Domain Model
+
+The domain model is documented in `architecture/diagrams/domain-class.md`.
+
+Before implementing or modifying:
+- Room management
+- Game logic
+- Player interactions
+- Submission flow
+
+Read the domain class diagram and treat it as the source of truth for entity relationships and ownership.
+
+## Architecture Documentation
+
+Before making architectural or data model changes, consult the relevant documentation under `architecture/`.
+
+Important references:
+- `architecture/use-cases/` — Functional requirements and use case specifications.
+- `architecture/en/modules.md` — Module responsibilities.
+- `architecture/en/flows.md` — System workflows.
