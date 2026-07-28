@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "permissions": {
+    "allow": [
+      "Bash(make:*)",
+      "Bash(gcc:*)",
+      "Bash(clang:*)",
+      "Bash(gdb:*)",
+      "Bash(valgrind:*)",
+      "Bash(ctags:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git add:*)",
+      "Bash(docker build:*)",
+      "Bash(docker run:*)",
+      "Bash(./build/apps/draw_guess/draw_guess --self-test)",
+      "Read",
+      "Edit(libs/**)",
+      "Edit(apps/**)",
+      "Edit(include/**)"
+    ],
+    "deny": [
+      "Bash(rm -rf:*)",
+      "Read(.env)",
+      "Read(.env.*)"
+    ]
+  }
+}
