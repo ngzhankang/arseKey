@@ -26,7 +26,6 @@ classDiagram
         -maxPromptSubmitSeconds: int
     }
 
-    GameRule "1" --o "1" RoomConfig
     class RoomConfig {
         -maxPlayers: int
         -isPublic: bool

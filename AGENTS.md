@@ -9,7 +9,7 @@ Makefile, config.mk, mk/   # Build system (GNU Make). mk/lib.mk + mk/app.mk are 
 include/tg/                # Shared base layer (base.h, compiler.h, result.h, types.h); every lib/app compiles with -I include
 libs/                      # draw_canvas, draw_protocol, draw_room, sifmt, template, tui, tuiui
 apps/                      # draw_guess (client), draw_guess_server, template (skeleton)
-architecture/ , architecture/en/   # Design docs (originals + English mirror under en/)
+architecture/                      # Design docs: use-cases/, diagrams/, en/ (English), zh/ (Chinese)
 backlog/                   # Backlog tooling (see below)
 .claude/                   # Claude Code config: agents/, commands/, rules/, settings.json (see below)
 Dockerfile, .github/       # Toolchain container + CI that publishes it to GHCR
