@@ -1,3 +1,7 @@
 [submodule "third_party/corestack"]
 	path = third_party/corestack
 	url = https://github.com/minh-cv/corestack.git
+
+[submodule "third_party/unity"]
+	path = third_party/unity
+	url = https://github.com/ThrowTheSwitch/Unity.git
