@@ -1,6 +1,6 @@
 # 模块、类关系与状态所有权
 
-[English](en/modules.md)
+[English](../en/modules.md)
 
 ## 1. 仓库布局
 

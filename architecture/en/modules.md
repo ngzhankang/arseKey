@@ -1,6 +1,6 @@
 # Modules, Class Relationships, and State Ownership
 
-[中文](../modules.md)
+[中文](../zh/modules.md)
 
 ## 1. Repository layout
 
@@ -223,3 +223,4 @@ Current codecs cover hello, create room, room command, ready, draw, guess, snaps
 | Canvas `revision` | Each room canvas | Optimistic concurrency validation and atomic draw-patch commit |
 
 They are not interchangeable. One request may cause a room broadcast; a non-canvas event increments `room_seq` without incrementing canvas revision.
+

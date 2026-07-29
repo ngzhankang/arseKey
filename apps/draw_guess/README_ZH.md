@@ -1,6 +1,6 @@
 # draw_guess 架构原型
 
-这是根据仓库根目录的 `game_spec.md`、`memo.md` 和 `arch_rough_sketch.png` 实现的首轮纵向切片。它不是完整游戏，而是用可运行代码验证以下边界：
+这是根据 `architecture/zh/memo.md`、`architecture/en/game_spec.md` 和 `architecture/arch_rough_sketch.png` 实现的首轮纵向切片。它不是完整游戏，而是用可运行代码验证以下边界：
 
 - 客户端 Shell 持有固定的九个持久页面槽，页面只提交命令。
 - 离线画布和在线房间分别由不同 Context 持有。
@@ -77,4 +77,4 @@ src/
 
 跨进程契约和权威房间核心已经提取到 `libs/draw_canvas`、`libs/draw_protocol` 与 `libs/draw_room`，由客户端和独立服务器共同消费。
 
-完整架构说明从 [`../../docs/architecture/README.md`](../../docs/architecture/README.md) 开始。
+完整架构说明从 [`../../architecture/zh/README.md`](../../architecture/zh/README.md) 开始。
