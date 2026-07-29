@@ -33,7 +33,11 @@ typedef enum DgMessageType {
     DG_MSG_S_RESUME_ROOM_RESULT,
     DG_MSG_S_ERROR,
     DG_MSG_C_SUBMIT_PROMPT,
-    DG_MSG_C_SUBMIT_DRAWING
+    DG_MSG_C_SUBMIT_DRAWING,
+    DG_MSG_C_CONFIGURE_ROOM,
+    DG_MSG_C_KICK_PLAYER,
+    DG_MSG_C_LEAVE_ROOM,
+    DG_MSG_C_END_GAME
 } DgMessageType;
 
 typedef struct DgProtocolHeader {
@@ -92,6 +96,39 @@ typedef struct DgSubmitDrawingRequest {
     uint64_t room_id;
     DgDrawOperation operation;
 } DgSubmitDrawingRequest;
+
+typedef struct DgJoinRoomRequest {
+    char code[8];
+} DgJoinRoomRequest;
+
+typedef struct DgRoomListEntry {
+    char code[8];
+    char room_name[64];
+    uint8_t participant_count;
+    uint32_t max_players;
+    DgRoomMode mode;
+} DgRoomListEntry;
+
+typedef struct DgConfigureRoomRequest {
+    uint64_t room_id;
+    char room_name[64];
+    uint32_t min_players;
+    uint32_t max_players;
+    bool is_public;
+    bool is_monochrome;
+    uint32_t max_drawing_submit_seconds;
+    uint32_t max_prompt_submit_seconds;
+    /* guess-mode-only fields, ignored when the room's mode == DG_ROOM_MODE_RELAY */
+    uint16_t canvas_width;
+    uint16_t canvas_height;
+    char allowed_glyphs[64];
+    char prompt[64];
+} DgConfigureRoomRequest;
+
+typedef struct DgKickPlayerRequest {
+    uint64_t room_id;
+    uint64_t target_participant_id;
+} DgKickPlayerRequest;
 
 typedef enum DgProtocolErrorCode {
     DG_PROTOCOL_ERROR_BAD_MESSAGE = 1,
@@ -221,6 +258,53 @@ TgResult dg_protocol_encode_submit_drawing(
 );
 TgResult dg_protocol_decode_submit_drawing(
     DgSubmitDrawingRequest *message,
+    const uint8_t *input,
+    size_t length
+);
+TgResult dg_protocol_encode_join_room(
+    uint8_t *output,
+    size_t capacity,
+    size_t *length,
+    const DgJoinRoomRequest *message
+);
+TgResult dg_protocol_decode_join_room(
+    DgJoinRoomRequest *message,
+    const uint8_t *input,
+    size_t length
+);
+TgResult dg_protocol_encode_room_list(
+    uint8_t *output,
+    size_t capacity,
+    size_t *length,
+    const DgRoomListEntry *entries,
+    size_t entry_count
+);
+TgResult dg_protocol_decode_room_list(
+    DgRoomListEntry *entries,
+    size_t capacity,
+    size_t *entry_count,
+    const uint8_t *input,
+    size_t length
+);
+TgResult dg_protocol_encode_configure_room(
+    uint8_t *output,
+    size_t capacity,
+    size_t *length,
+    const DgConfigureRoomRequest *message
+);
+TgResult dg_protocol_decode_configure_room(
+    DgConfigureRoomRequest *message,
+    const uint8_t *input,
+    size_t length
+);
+TgResult dg_protocol_encode_kick_player(
+    uint8_t *output,
+    size_t capacity,
+    size_t *length,
+    const DgKickPlayerRequest *message
+);
+TgResult dg_protocol_decode_kick_player(
+    DgKickPlayerRequest *message,
     const uint8_t *input,
     size_t length
 );

@@ -33,7 +33,10 @@ typedef enum DgRoomEventType {
     DG_ROOM_EVENT_DRAW_OPERATION,
     DG_ROOM_EVENT_GUESS_SUBMITTED,
     DG_ROOM_EVENT_ROUND_TIMEOUT,
-    DG_ROOM_EVENT_LEAVE
+    DG_ROOM_EVENT_LEAVE,
+    DG_ROOM_EVENT_CONFIGURE,
+    DG_ROOM_EVENT_KICK_PLAYER,
+    DG_ROOM_EVENT_END_GAME
 } DgRoomEventType;
 
 typedef struct DgRoomEvent {
@@ -48,6 +51,8 @@ typedef struct DgRoomEvent {
         char prompt_text[DG_GAME_PROMPT_TEXT_MAX];
         DgDrawOperation draw;
         char guess[64];
+        DgRoomConfig new_config;
+        uint64_t kick_target_id;
     } data;
 } DgRoomEvent;
 
@@ -62,6 +67,12 @@ typedef enum DgRoomEffectType {
 typedef struct DgRoomEffect {
     DgRoomEffectType type;
     uint64_t participant_id;
+    /* Usually equal to participant_id (the actor and the affected participant
+     * are the same person for every event except kick). Server-side routing
+     * uses this -- not participant_id -- to decide which live connection's
+     * request_id gets echoed back, since for a kick participant_id names the
+     * removed target, not the kicker. */
+    uint64_t actor_participant_id;
     uint64_t request_id;
     uint64_t room_seq;
     DgRoomPhase phase;
@@ -69,6 +80,7 @@ typedef struct DgRoomEffect {
     uint64_t canvas_revision;
     bool has_connection_change;
     bool participant_connected;
+    bool removed_player;
     bool clear_canvas;
     bool has_draw;
     DgDrawOperation draw;

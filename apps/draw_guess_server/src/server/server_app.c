@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef MSG_NOSIGNAL
@@ -36,6 +37,13 @@ static TgResult dg_server_set_nonblocking(int socket_fd)
         return TG_ERR;
     }
     return TG_OK;
+}
+
+static uint64_t dg_server_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000);
 }
 
 static TgResult dg_server_queue_message(
@@ -106,6 +114,7 @@ static void dg_server_effect_to_delta(
     delta->participant_id = effect->participant_id;
     delta->has_connection_change = effect->has_connection_change;
     delta->participant_connected = effect->participant_connected;
+    delta->participant_removed = effect->removed_player;
     delta->clear_canvas = effect->clear_canvas;
     delta->has_draw = effect->has_draw;
     delta->draw = effect->draw;
@@ -132,7 +141,22 @@ static TgResult dg_server_broadcast_effect(
         if (!target->active || target->room_id != room->room_id) {
             continue;
         }
-        uint64_t request_id = target->participant_id == effect->participant_id
+        if (effect->removed_player && target->participant_id == effect->participant_id) {
+            /* Fires for both a voluntary leave and a kick (room.c cannot tell
+             * the server which one from here), so the message stays neutral
+             * rather than implying the departure was someone else's doing. */
+            (void)dg_server_send_error(
+                target,
+                effect->request_id,
+                DG_PROTOCOL_ERROR_NOT_FOUND,
+                0u,
+                "no longer a member of this room"
+            );
+            target->room_id = 0u;
+            target->participant_id = 0u;
+            continue;
+        }
+        uint64_t request_id = target->participant_id == effect->actor_participant_id
             ? effect->request_id
             : 0u;
         result = dg_server_queue_message(
@@ -197,7 +221,13 @@ static TgResult dg_server_submit_room_event(
     }
     event->participant_id = connection->participant_id;
     DgRoomEffectList effects;
-    TgResult result = dg_room_manager_submit(&app->rooms, connection->room_id, event, &effects);
+    TgResult result = dg_room_manager_submit(
+        &app->rooms,
+        connection->room_id,
+        event,
+        dg_server_now_ms(),
+        &effects
+    );
     if (result == TG_ERR_NOT_FOUND) {
         return dg_server_send_error(
             connection,
@@ -338,6 +368,129 @@ static TgResult dg_server_handle_create_room(
     );
 }
 
+static TgResult dg_server_handle_list_rooms(
+    DgServerApp *app,
+    DgServerConnection *connection,
+    const DgProtocolHeader *header,
+    const uint8_t *payload
+)
+{
+    (void)payload;
+    DgRoomListEntry entries[DG_SERVER_ROOM_MAX];
+    size_t count = dg_room_manager_list_public(&app->rooms, entries, DG_SERVER_ROOM_MAX);
+
+    uint8_t encoded[DG_PROTOCOL_PAYLOAD_MAX];
+    size_t encoded_length = 0u;
+    TgResult result = dg_protocol_encode_room_list(encoded, sizeof(encoded), &encoded_length, entries, count);
+    if (result != TG_OK) {
+        return result;
+    }
+    return dg_server_queue_message(connection, DG_MSG_S_ROOM_LIST, header->request_id, encoded, encoded_length);
+}
+
+static TgResult dg_server_handle_join_room(
+    DgServerApp *app,
+    DgServerConnection *connection,
+    const DgProtocolHeader *header,
+    const uint8_t *payload
+)
+{
+    if (connection->room_id != 0u) {
+        return dg_server_send_error(
+            connection,
+            header->request_id,
+            DG_PROTOCOL_ERROR_BAD_PHASE,
+            0u,
+            "leave the current room before joining another"
+        );
+    }
+    DgJoinRoomRequest request;
+    if (dg_protocol_decode_join_room(&request, payload, header->payload_length) != TG_OK) {
+        return dg_server_send_error(
+            connection,
+            header->request_id,
+            DG_PROTOCOL_ERROR_BAD_MESSAGE,
+            0u,
+            "invalid join-room payload"
+        );
+    }
+
+    DgRoom *room = dg_room_manager_find_by_code(&app->rooms, request.code);
+    if (room == NULL) {
+        return dg_server_send_error(
+            connection,
+            header->request_id,
+            DG_PROTOCOL_ERROR_NOT_FOUND,
+            0u,
+            "room not found"
+        );
+    }
+    uint64_t room_id = room->room_id;
+
+    DgRoomEvent join;
+    memset(&join, 0, sizeof(join));
+    join.type = DG_ROOM_EVENT_PLAYER_JOIN;
+    join.client_request_id = header->request_id;
+    join.data.join.account_id = connection->account_id;
+    snprintf(join.data.join.display_name, sizeof(join.data.join.display_name), "%s", connection->display_name);
+
+    DgRoomEffectList effects;
+    TgResult result = dg_room_manager_submit(&app->rooms, room_id, &join, dg_server_now_ms(), &effects);
+    if (result != TG_OK || effects.count == 0u) {
+        return dg_server_send_error(
+            connection,
+            header->request_id,
+            DG_PROTOCOL_ERROR_INTERNAL,
+            0u,
+            "join failed"
+        );
+    }
+    if (effects.items[0].type == DG_ROOM_EFFECT_REJECT) {
+        return dg_server_send_error(
+            connection,
+            header->request_id,
+            DG_PROTOCOL_ERROR_CONFLICT,
+            0u,
+            effects.items[0].description
+        );
+    }
+
+    connection->room_id = room_id;
+    connection->participant_id = effects.items[0].participant_id;
+
+    DgRoomSnapshot snapshot;
+    memset(&snapshot, 0, sizeof(snapshot));
+    TgResult snapshot_result = dg_room_build_snapshot(room, &snapshot);
+    if (snapshot_result != TG_OK) {
+        return snapshot_result;
+    }
+    snapshot.self_participant_id = connection->participant_id;
+
+    uint8_t encoded[DG_PROTOCOL_PAYLOAD_MAX];
+    size_t encoded_length = 0u;
+    snapshot_result = dg_protocol_encode_room_snapshot(encoded, sizeof(encoded), &encoded_length, &snapshot);
+    dg_room_snapshot_destroy(&snapshot);
+    if (snapshot_result != TG_OK) {
+        return snapshot_result;
+    }
+    TgResult send_result = dg_server_queue_message(
+        connection,
+        DG_MSG_S_ROOM_SNAPSHOT,
+        header->request_id,
+        encoded,
+        encoded_length
+    );
+
+    /* the joiner already has the fresh snapshot above; fan the roster change
+     * out to whoever else is already in the room */
+    for (size_t i = 0u; i < effects.count; ++i) {
+        if (effects.items[i].type == DG_ROOM_EFFECT_BROADCAST) {
+            (void)dg_server_broadcast_effect(app, room, &effects.items[i]);
+        }
+    }
+    return send_result;
+}
+
 static bool dg_server_room_id_matches(DgServerConnection *connection, uint64_t room_id)
 {
     return room_id != 0u && connection->room_id == room_id;
@@ -405,6 +558,157 @@ static TgResult dg_server_handle_guess(
     return dg_server_submit_room_event(app, connection, &event);
 }
 
+static TgResult dg_server_handle_submit_prompt(
+    DgServerApp *app,
+    DgServerConnection *connection,
+    const DgProtocolHeader *header,
+    const uint8_t *payload
+)
+{
+    DgSubmitPromptRequest request;
+    if (dg_protocol_decode_submit_prompt(&request, payload, header->payload_length) != TG_OK ||
+        !dg_server_room_id_matches(connection, request.room_id)) {
+        return dg_server_send_error(connection, header->request_id, DG_PROTOCOL_ERROR_FORBIDDEN,
+                                    0u, "submit-prompt request does not match connection room");
+    }
+    DgRoomEvent event;
+    memset(&event, 0, sizeof(event));
+    event.type = DG_ROOM_EVENT_SUBMIT_PROMPT;
+    event.client_request_id = header->request_id;
+    snprintf(event.data.prompt_text, sizeof(event.data.prompt_text), "%s", request.text);
+    return dg_server_submit_room_event(app, connection, &event);
+}
+
+static TgResult dg_server_handle_submit_drawing(
+    DgServerApp *app,
+    DgServerConnection *connection,
+    const DgProtocolHeader *header,
+    const uint8_t *payload
+)
+{
+    DgSubmitDrawingRequest request;
+    if (dg_protocol_decode_submit_drawing(&request, payload, header->payload_length) != TG_OK ||
+        !dg_server_room_id_matches(connection, request.room_id)) {
+        return dg_server_send_error(connection, header->request_id, DG_PROTOCOL_ERROR_FORBIDDEN,
+                                    0u, "submit-drawing request does not match connection room");
+    }
+    DgRoomEvent event;
+    memset(&event, 0, sizeof(event));
+    event.type = DG_ROOM_EVENT_SUBMIT_DRAWING;
+    event.client_request_id = header->request_id;
+    event.data.draw = request.operation;
+    return dg_server_submit_room_event(app, connection, &event);
+}
+
+static TgResult dg_server_handle_configure_room(
+    DgServerApp *app,
+    DgServerConnection *connection,
+    const DgProtocolHeader *header,
+    const uint8_t *payload
+)
+{
+    DgConfigureRoomRequest request;
+    if (dg_protocol_decode_configure_room(&request, payload, header->payload_length) != TG_OK ||
+        !dg_server_room_id_matches(connection, request.room_id)) {
+        return dg_server_send_error(connection, header->request_id, DG_PROTOCOL_ERROR_FORBIDDEN,
+                                    0u, "configure request does not match connection room");
+    }
+    const DgRoom *room = dg_room_manager_find_const(&app->rooms, connection->room_id);
+    if (room == NULL) {
+        return dg_server_send_error(connection, header->request_id, DG_PROTOCOL_ERROR_NOT_FOUND,
+                                    0u, "room not found");
+    }
+
+    DgRoomEvent event;
+    memset(&event, 0, sizeof(event));
+    event.type = DG_ROOM_EVENT_CONFIGURE;
+    event.client_request_id = header->request_id;
+    event.data.new_config.min_players = request.min_players;
+    event.data.new_config.max_players = request.max_players;
+    event.data.new_config.is_public = request.is_public;
+    snprintf(
+        event.data.new_config.room_name,
+        sizeof(event.data.new_config.room_name),
+        "%s",
+        request.room_name
+    );
+    event.data.new_config.mode = room->config.mode;
+    event.data.new_config.rule.is_monochrome = request.is_monochrome;
+    event.data.new_config.rule.max_drawing_submit_seconds = request.max_drawing_submit_seconds;
+    event.data.new_config.rule.max_prompt_submit_seconds = request.max_prompt_submit_seconds;
+    event.data.new_config.canvas_width = request.canvas_width;
+    event.data.new_config.canvas_height = request.canvas_height;
+    snprintf(
+        event.data.new_config.allowed_glyphs,
+        sizeof(event.data.new_config.allowed_glyphs),
+        "%s",
+        request.allowed_glyphs
+    );
+    snprintf(event.data.new_config.prompt, sizeof(event.data.new_config.prompt), "%s", request.prompt);
+    return dg_server_submit_room_event(app, connection, &event);
+}
+
+static TgResult dg_server_handle_kick_player(
+    DgServerApp *app,
+    DgServerConnection *connection,
+    const DgProtocolHeader *header,
+    const uint8_t *payload
+)
+{
+    DgKickPlayerRequest request;
+    if (dg_protocol_decode_kick_player(&request, payload, header->payload_length) != TG_OK ||
+        !dg_server_room_id_matches(connection, request.room_id)) {
+        return dg_server_send_error(connection, header->request_id, DG_PROTOCOL_ERROR_FORBIDDEN,
+                                    0u, "kick request does not match connection room");
+    }
+    DgRoomEvent event;
+    memset(&event, 0, sizeof(event));
+    event.type = DG_ROOM_EVENT_KICK_PLAYER;
+    event.client_request_id = header->request_id;
+    event.data.kick_target_id = request.target_participant_id;
+    return dg_server_submit_room_event(app, connection, &event);
+}
+
+static TgResult dg_server_handle_leave_room(
+    DgServerApp *app,
+    DgServerConnection *connection,
+    const DgProtocolHeader *header,
+    const uint8_t *payload
+)
+{
+    DgRoomCommandRequest request;
+    if (dg_protocol_decode_room_command(&request, payload, header->payload_length) != TG_OK ||
+        !dg_server_room_id_matches(connection, request.room_id)) {
+        return dg_server_send_error(connection, header->request_id, DG_PROTOCOL_ERROR_FORBIDDEN,
+                                    0u, "leave request does not match connection room");
+    }
+    DgRoomEvent event;
+    memset(&event, 0, sizeof(event));
+    event.type = DG_ROOM_EVENT_LEAVE;
+    event.client_request_id = header->request_id;
+    return dg_server_submit_room_event(app, connection, &event);
+}
+
+static TgResult dg_server_handle_end_game(
+    DgServerApp *app,
+    DgServerConnection *connection,
+    const DgProtocolHeader *header,
+    const uint8_t *payload
+)
+{
+    DgRoomCommandRequest request;
+    if (dg_protocol_decode_room_command(&request, payload, header->payload_length) != TG_OK ||
+        !dg_server_room_id_matches(connection, request.room_id)) {
+        return dg_server_send_error(connection, header->request_id, DG_PROTOCOL_ERROR_FORBIDDEN,
+                                    0u, "end-game request does not match connection room");
+    }
+    DgRoomEvent event;
+    memset(&event, 0, sizeof(event));
+    event.type = DG_ROOM_EVENT_END_GAME;
+    event.client_request_id = header->request_id;
+    return dg_server_submit_room_event(app, connection, &event);
+}
+
 static TgResult dg_server_handle_frame(
     DgServerApp *app,
     DgServerConnection *connection,
@@ -421,14 +725,30 @@ static TgResult dg_server_handle_frame(
     }
 
     switch ((DgMessageType)header->message_type) {
+    case DG_MSG_C_LIST_ROOMS:
+        return dg_server_handle_list_rooms(app, connection, header, payload);
     case DG_MSG_C_CREATE_ROOM:
         return dg_server_handle_create_room(app, connection, header, payload);
+    case DG_MSG_C_JOIN_ROOM:
+        return dg_server_handle_join_room(app, connection, header, payload);
     case DG_MSG_C_START_GAME:
         return dg_server_handle_start(app, connection, header, payload);
     case DG_MSG_C_DRAW_OPERATION:
         return dg_server_handle_draw(app, connection, header, payload);
     case DG_MSG_C_SUBMIT_GUESS:
         return dg_server_handle_guess(app, connection, header, payload);
+    case DG_MSG_C_SUBMIT_PROMPT:
+        return dg_server_handle_submit_prompt(app, connection, header, payload);
+    case DG_MSG_C_SUBMIT_DRAWING:
+        return dg_server_handle_submit_drawing(app, connection, header, payload);
+    case DG_MSG_C_CONFIGURE_ROOM:
+        return dg_server_handle_configure_room(app, connection, header, payload);
+    case DG_MSG_C_KICK_PLAYER:
+        return dg_server_handle_kick_player(app, connection, header, payload);
+    case DG_MSG_C_LEAVE_ROOM:
+        return dg_server_handle_leave_room(app, connection, header, payload);
+    case DG_MSG_C_END_GAME:
+        return dg_server_handle_end_game(app, connection, header, payload);
     default:
         return dg_server_send_error(connection, header->request_id, DG_PROTOCOL_ERROR_BAD_MESSAGE,
                                     0u, "message type is not valid in this server phase");
@@ -545,7 +865,7 @@ static void dg_server_close_connection(DgServerApp *app, size_t connection_index
         event.type = DG_ROOM_EVENT_LEAVE;
         event.participant_id = participant_id;
         DgRoomEffectList effects;
-        if (dg_room_manager_submit(&app->rooms, room_id, &event, &effects) == TG_OK) {
+        if (dg_room_manager_submit(&app->rooms, room_id, &event, dg_server_now_ms(), &effects) == TG_OK) {
             const DgRoom *room = dg_room_manager_find_const(&app->rooms, room_id);
             if (room != NULL) {
                 for (size_t i = 0u; i < effects.count; ++i) {
@@ -555,6 +875,16 @@ static void dg_server_close_connection(DgServerApp *app, size_t connection_index
                 }
             }
             (void)dg_room_manager_close_if_empty(&app->rooms, room_id);
+        }
+    }
+}
+
+static void dg_server_room_timeout_callback(void *context, const DgRoom *room, const DgRoomEffectList *effects)
+{
+    DgServerApp *app = context;
+    for (size_t i = 0u; i < effects->count; ++i) {
+        if (effects->items[i].type == DG_ROOM_EFFECT_BROADCAST) {
+            (void)dg_server_broadcast_effect(app, room, &effects->items[i]);
         }
     }
 }
@@ -716,6 +1046,7 @@ TgResult dg_server_app_tick(DgServerApp *app, int timeout_ms)
             dg_server_close_connection(app, i);
         }
     }
+    dg_room_manager_tick(&app->rooms, dg_server_now_ms(), dg_server_room_timeout_callback, app);
     return TG_OK;
 }
 
