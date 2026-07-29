@@ -10,6 +10,7 @@ endif
 
 APP_SRCS ?= $(wildcard src/*.c)
 APP_LIBS ?=
+APP_CORESTACK_LIBS ?=
 APP_CPPFLAGS ?=
 APP_CFLAGS ?=
 APP_LDFLAGS ?=
@@ -21,6 +22,9 @@ APP_TARGET := $(APP_BUILD)/$(APP_NAME)
 APP_OBJECTS := $(patsubst %.c,$(APP_OBJ_DIR)/%.o,$(APP_SRCS))
 APP_LIB_TARGETS := $(addprefix $(BUILD)/libs/lib,$(addsuffix .a,$(APP_LIBS)))
 APP_LIB_CPPFLAGS := $(addprefix -I$(ROOT)/libs/,$(addsuffix /include,$(APP_LIBS)))
+
+APP_CORESTACK_LIB_TARGETS := $(addprefix $(CORESTACK_BUILD)/lib,$(addsuffix .a,$(APP_CORESTACK_LIBS)))
+APP_CORESTACK_CPPFLAGS := $(if $(APP_CORESTACK_LIBS),-I$(CORESTACK_ROOT)/include)
 
 .PHONY: all run assets debug debug-run clean clean-debug
 
@@ -41,16 +45,21 @@ assets:
 		cp -R assets "$(APP_BUILD)/"; \
 	fi
 
-$(APP_TARGET): $(APP_OBJECTS) $(APP_LIB_TARGETS)
+$(APP_TARGET): $(APP_OBJECTS) $(APP_LIB_TARGETS) $(APP_CORESTACK_LIB_TARGETS)
 	@mkdir -p "$(@D)"
 	$(CC) $(LDFLAGS) $(APP_LDFLAGS) $^ $(LDLIBS) $(APP_LDLIBS) -o "$@"
 
 $(APP_OBJ_DIR)/%.o: %.c
 	@mkdir -p "$(@D)"
-	$(CC) $(CPPFLAGS) $(APP_LIB_CPPFLAGS) $(APP_CPPFLAGS) $(CFLAGS) $(APP_CFLAGS) -MMD -MP -c "$<" -o "$@"
+	$(CC) $(CPPFLAGS) $(APP_LIB_CPPFLAGS) $(APP_CORESTACK_CPPFLAGS) $(APP_CPPFLAGS) $(CFLAGS) $(APP_CFLAGS) -MMD -MP -c "$<" -o "$@"
 
 $(BUILD)/libs/lib%.a:
 	$(MAKE) -C "$(ROOT)/libs/$*" ROOT="$(ROOT)" all
+
+$(CORESTACK_BUILD)/lib%.a:
+	@mkdir -p "$(CORESTACK_BUILD)"
+	$(CMAKE) -S "$(CORESTACK_ROOT)" -B "$(CORESTACK_BUILD)"
+	$(CMAKE) --build "$(CORESTACK_BUILD)" --target $*
 
 clean:
 	$(RMDIR) "$(APP_BUILD)"
