@@ -26,7 +26,79 @@ classDiagram
         -maxPromptSubmitSeconds: int
     }
 
-    ...
+    GameRule "1" --o "1" RoomConfig
+    class RoomConfig {
+        -maxPlayers: int
+        -isPublic: bool
+        -roomName: String
+    }
+
+    Player "1" --> "0..*" Submission
+    class Submission {
+        <<Interface>>
+        -owner: Player
+    }
+
+    Drawing ..|> Submission
+    class Drawing {
+        -content: DrawingContent
+    }
+
+    Prompt ..|> Submission
+    class Prompt {
+        -content: String
+    }
+
+    Submission "0..*" --* "1" Thread
+    class Thread {
+        -submissions: Submission[]
+        +getLastSubmission() Submission
+        +appendSubmission(submission: Submission)
+    }
+
+    class SubmissionType {
+        <<Enumeration>>
+        DRAWING
+        PROMPT
+    }
+
+    Thread "1..*" --* "1" GameSession
+    GameRule "1" --o "1" GameSession
+    Player "1..*" --> "1" GameSession
+    class GameSession {
+        -rule: GameRule
+        -round: int
+        -threads: Thread[]
+        -players: Player[]
+        +getGallery() Thread[]
+        +getThreadThisRound(player: Player) Thread
+        +getSubmissionTypeThisRound() SubmissionType
+        +advanceRound()
+    }
+
+    Player "1..*" --o "1" Room
+    RoomConfig "1" --* "1" Room
+    GameSession "0..1" --* "1" Room
+    class Room {
+        -config: RoomConfig
+        -players: Player[]
+        -host: Player
+        -isWaiting: bool
+        -code: String
+        +activeGameSession: GameSession
+        +acceptPlayer(player)
+        +removePlayer(player)
+        +startGame()
+        +endGame()
+        +appointRandomHost()
+    }
+
+    Room "0..*" --* "1" RoomList
+    class RoomList {
+        -rooms: Room[]
+        +getRoom(code) Room
+        +getPublicRoomsList() Room[]
+    }
 ```
 
 ## Key Concepts
