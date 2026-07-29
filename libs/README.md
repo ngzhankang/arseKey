@@ -18,6 +18,15 @@ LIB_DEPS :=
 include $(ROOT)/mk/lib.mk
 ```
 
+可选依赖（在 `include $(ROOT)/mk/lib.mk` **之前**设置，二者都是简单展开变量，在
+include 时求值）：
+
+- `LIB_CORESTACK_DEPS := wire` — 链接 `third_party/corestack` 中指定的目标（通过
+  CMake 按需构建），同时对 `lib`/`demos`/`test` 都生效。见 `draw_protocol` 的用法。
+- `LIB_USE_UNITY := 1` — 仅对该库的 `test` 二进制链接
+  `third_party/unity`（Unity 测试框架，只用到 `src/unity.c`），构建产物是共享的
+  `build/third_party/unity/libunity.a`，不影响 `lib`/`demos`。
+
 常用目标：
 
 ```sh

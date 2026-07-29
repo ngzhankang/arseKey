@@ -33,3 +33,7 @@ RMDIR ?= rm -rf
 CMAKE ?= cmake
 CORESTACK_ROOT ?= $(ROOT)/third_party/corestack
 CORESTACK_BUILD ?= $(BUILD)/corestack
+
+UNITY_ROOT ?= $(ROOT)/third_party/unity
+UNITY_BUILD ?= $(BUILD)/third_party/unity
+UNITY_TARGET ?= $(UNITY_BUILD)/libunity.a

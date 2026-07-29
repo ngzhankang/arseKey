@@ -9,6 +9,7 @@ Makefile, config.mk, mk/   # Build system (GNU Make). mk/lib.mk + mk/app.mk are 
 include/tg/                # Shared base layer (base.h, compiler.h, result.h, types.h); every lib/app compiles with -I include
 libs/                      # draw_canvas, draw_protocol, draw_room, sifmt, template
 third_party/corestack/     # vendored submodule; draw_protocol links its wire lib, draw_guess links its tui lib
+third_party/unity/         # vendored submodule (Unity test framework); libs opt in via LIB_USE_UNITY
 apps/                      # draw_guess (client), draw_guess_server, template (skeleton)
 architecture/                      # Design docs: use-cases/, diagrams/, en/ (English), zh/ (Chinese)
 backlog/                   # Backlog tooling (see below)
