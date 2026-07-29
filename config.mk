@@ -29,3 +29,7 @@ CFLAGS += $(CSTD) $(WARN) $(OPT)
 
 RM ?= rm -f
 RMDIR ?= rm -rf
+
+CMAKE ?= cmake
+CORESTACK_ROOT ?= $(ROOT)/third_party/corestack
+CORESTACK_BUILD ?= $(BUILD)/corestack
