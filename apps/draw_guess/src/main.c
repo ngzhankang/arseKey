@@ -6,11 +6,10 @@
 #include <string.h>
 #include <time.h>
 
-#include <tui/tui.h>
-
 #include "adapters/loopback_gateway.h"
 #include "adapters/tcp_gateway.h"
 #include "adapters/terminal.h"
+#include "adapters/tui_backend.h"
 #include "client/client_app.h"
 #include "testing/self_test.h"
 
@@ -68,10 +67,10 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    TgSizei terminal_size = {100, 32};
-    TgResult result = tui_init(terminal_size);
-    if (result != TG_OK) {
-        fprintf(stderr, "tui_init failed: %d (run this mode in a terminal)\n", result);
+    int terminal_width = 100;
+    int terminal_height = 32;
+    if (dg_tuib_init(terminal_width, terminal_height) != 0) {
+        fprintf(stderr, "tui_init failed (run this mode in a terminal)\n");
         return 1;
     }
 
@@ -79,10 +78,11 @@ int main(int argc, char **argv)
     DgTcpGateway tcp;
     DgOnlineGateway gateway;
     bool using_tcp = tcp_host != NULL;
+    TgResult result;
     if (using_tcp) {
         result = dg_tcp_gateway_init(&tcp, tcp_host, tcp_port);
         if (result != TG_OK) {
-            tui_shutdown();
+            dg_tuib_shutdown();
             fprintf(stderr, "TCP gateway initialization failed: %d\n", result);
             return 1;
         }
@@ -95,8 +95,8 @@ int main(int argc, char **argv)
     DgClientApp app;
     result = dg_client_app_init(
         &app,
-        (uint16_t)terminal_size.w,
-        (uint16_t)terminal_size.h,
+        (uint16_t)terminal_width,
+        (uint16_t)terminal_height,
         gateway
     );
     if (result != TG_OK) {
@@ -105,7 +105,7 @@ int main(int argc, char **argv)
         } else {
             dg_loopback_gateway_destroy(&loopback);
         }
-        tui_shutdown();
+        dg_tuib_shutdown();
         fprintf(stderr, "client initialization failed: %d\n", result);
         return 1;
     }
@@ -126,6 +126,6 @@ int main(int argc, char **argv)
     } else {
         dg_loopback_gateway_destroy(&loopback);
     }
-    tui_shutdown();
+    dg_tuib_shutdown();
     return 0;
 }

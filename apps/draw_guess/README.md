@@ -63,7 +63,7 @@ With the server already running, a headless real-TCP vertical check:
 | `G` | Submit a demo guess; the single current player is the drawer, so this exercises the server's rejection path |
 | `Q` / `Esc` | Quit |
 
-The intended F1–F9 routing is currently mapped to the number keys because the existing `libs/tui` does not yet expose function-key events. This difference lives only in the terminal input adapter and does not affect the page-slot interface.
+The intended F1–F9 routing is currently mapped to the number keys; the vendored `third_party/corestack` `tui` lib now exposes function-key events (`TUI_KEY_F1`–`TUI_KEY_F12`), but the client's terminal input adapter has not yet been switched over to consume them. This difference lives only in the terminal input adapter and does not affect the page-slot interface.
 
 ## Code layout
 

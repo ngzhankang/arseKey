@@ -63,7 +63,7 @@ make -C apps/draw_guess_server
 | `G` | 提交演示猜测；当前单玩家是画者，因此会展示服务端拒绝路径 |
 | `Q` / `Esc` | 退出 |
 
-设计中的 F1–F9 路由目前映射为数字键，因为现有 `libs/tui` 尚未暴露功能键事件。这个差异只存在于 terminal input adapter，不影响页面槽接口。
+设计中的 F1–F9 路由目前映射为数字键；vendored 的 `third_party/corestack` `tui` 库现已暴露功能键事件（`TUI_KEY_F1`–`TUI_KEY_F12`），但 client 的 terminal input adapter 尚未切换为消费这些事件。这个差异只存在于 terminal input adapter，不影响页面槽接口。
 
 ## 代码布局
 

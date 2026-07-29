@@ -30,7 +30,7 @@ flowchart LR
     ClientApp[apps/draw_guess] --> RoomLib[libs/draw_room]
     ClientApp --> ProtocolLib[libs/draw_protocol]
     ClientApp --> CanvasLib[libs/draw_canvas]
-    ClientApp --> TuiLib[libs/tui]
+    ClientApp --> TuiLib[third_party/corestack tui]
 
     ServerApp[apps/draw_guess_server] --> RoomLib
     ServerApp --> ProtocolLib
