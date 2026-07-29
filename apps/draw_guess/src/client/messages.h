@@ -20,7 +20,6 @@ typedef enum DgCommandType {
     DG_COMMAND_LOCAL_NEXT_BRUSH,
     DG_COMMAND_ONLINE_CONNECT,
     DG_COMMAND_ONLINE_CREATE_ROOM,
-    DG_COMMAND_ONLINE_READY,
     DG_COMMAND_ONLINE_START,
     DG_COMMAND_ONLINE_MOVE_CURSOR,
     DG_COMMAND_ONLINE_DRAW,
@@ -38,7 +37,6 @@ typedef struct DgClientCommand {
             int dx;
             int dy;
         } movement;
-        bool ready;
         char guess[64];
     } data;
 } DgClientCommand;

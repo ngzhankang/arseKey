@@ -1,27 +1,39 @@
 #ifndef DRAW_ROOM_ROOM_H
 #define DRAW_ROOM_ROOM_H
 
+#include <draw_game/game.h>
 #include <draw_protocol/model.h>
 
 #define DG_ROOM_EFFECT_MAX 8u
 
-typedef struct DgRoomRules {
+/* Fixed canvas size for relay-mode drawing submissions (UC8). Guess mode's
+ * canvas size stays configurable via DgRoomConfig, matching today's behavior. */
+#define DG_ROOM_RELAY_CANVAS_WIDTH 48u
+#define DG_ROOM_RELAY_CANVAS_HEIGHT 16u
+
+typedef struct DgRoomConfig {
+    uint32_t min_players;
+    uint32_t max_players;
+    bool is_public;
+    char room_name[64];
+    DgRoomMode mode;
+    DgGameRule rule;
+    /* guess-mode-only fields, ignored when mode == DG_ROOM_MODE_RELAY */
     uint16_t canvas_width;
     uint16_t canvas_height;
-    uint8_t min_players;
-    uint8_t max_players;
     char allowed_glyphs[64];
     char prompt[64];
-} DgRoomRules;
+} DgRoomConfig;
 
 typedef enum DgRoomEventType {
     DG_ROOM_EVENT_PLAYER_JOIN = 0,
-    DG_ROOM_EVENT_PLAYER_READY,
     DG_ROOM_EVENT_START_REQUEST,
+    DG_ROOM_EVENT_SUBMIT_PROMPT,
+    DG_ROOM_EVENT_SUBMIT_DRAWING,
     DG_ROOM_EVENT_DRAW_OPERATION,
     DG_ROOM_EVENT_GUESS_SUBMITTED,
-    DG_ROOM_EVENT_PHASE_TIMEOUT,
-    DG_ROOM_EVENT_PLAYER_LEAVE
+    DG_ROOM_EVENT_ROUND_TIMEOUT,
+    DG_ROOM_EVENT_LEAVE
 } DgRoomEventType;
 
 typedef struct DgRoomEvent {
@@ -33,7 +45,7 @@ typedef struct DgRoomEvent {
             uint64_t account_id;
             char display_name[32];
         } join;
-        bool ready;
+        char prompt_text[DG_GAME_PROMPT_TEXT_MAX];
         DgDrawOperation draw;
         char guess[64];
     } data;
@@ -53,9 +65,8 @@ typedef struct DgRoomEffect {
     uint64_t request_id;
     uint64_t room_seq;
     DgRoomPhase phase;
+    uint32_t round;
     uint64_t canvas_revision;
-    bool has_ready_change;
-    bool participant_ready;
     bool has_connection_change;
     bool participant_connected;
     bool clear_canvas;
@@ -76,23 +87,29 @@ typedef struct DgRoomParticipant {
 
 typedef struct DgRoom {
     uint64_t room_id;
-    char room_name[64];
-    DgRoomPhase phase;
-    DgRoomRules rules;
+    char code[8];
+    DgRoomConfig config;
     DgRoomParticipant participants[DG_ROOM_PLAYER_MAX];
     uint8_t participant_count;
     uint64_t next_participant_id;
     uint64_t owner_participant_id;
+    DgRoomPhase phase;
+
+    /* relay mode */
+    bool has_session;
+    DgGameSession session;
+
+    /* guess mode (legacy skribbl-style side mode) */
     uint64_t drawer_participant_id;
-    uint64_t next_event_seq;
     DgCanvas canvas;
+
+    uint64_t next_event_seq;
 } DgRoom;
 
 TgResult dg_room_init(
     DgRoom *room,
     uint64_t room_id,
-    const char *room_name,
-    const DgRoomRules *rules
+    const DgRoomConfig *config
 );
 void dg_room_destroy(DgRoom *room);
 

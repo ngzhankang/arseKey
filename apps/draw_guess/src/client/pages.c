@@ -133,9 +133,6 @@ static void dg_page_update(DgPage *page, DgClientApp *app, const DgInputFrame *i
         if (input->next_brush) {
             dg_submit_simple(app, DG_COMMAND_ONLINE, DG_COMMAND_ONLINE_NEXT_BRUSH);
         }
-        if (input->ready) {
-            dg_submit_simple(app, DG_COMMAND_ONLINE, DG_COMMAND_ONLINE_READY);
-        }
         if (input->start) {
             dg_submit_simple(app, DG_COMMAND_ONLINE, DG_COMMAND_ONLINE_START);
         }
@@ -164,7 +161,7 @@ static void dg_render_help(DgSurface *target)
     dg_surface_put_text(target, 5, 11, "Arrows/WASD move the active canvas cursor", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
     dg_surface_put_text(target, 5, 13, "Space/Enter draw    P next brush    C clear local", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
     dg_surface_put_text(target, 5, 15, "Lobby: C connect, N create room", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
-    dg_surface_put_text(target, 5, 17, "Room: R ready, T start, G submit demo guess", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
+    dg_surface_put_text(target, 5, 17, "Room: T start, G submit demo guess", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
     dg_surface_put_text(target, 5, 19, "Q/Esc       quit", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
 }
 
@@ -312,7 +309,7 @@ static void dg_render_room(const DgClientApp *app, DgSurface *target)
     int panel_x = 54;
     if (panel_x + 28 < target->width) {
         dg_surface_box(target, (TgRecti){panel_x, 7, 28, 14}, DG_COLOR_MUTED, DG_COLOR_PANEL);
-        dg_surface_put_text(target, panel_x + 2, 9, "R ready / T start", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
+        dg_surface_put_text(target, panel_x + 2, 9, "T start", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
         dg_surface_put_text(target, panel_x + 2, 11, "Space draw / P brush", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
         dg_surface_put_text(target, panel_x + 2, 13, "G demo guess", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
         char brush[32];

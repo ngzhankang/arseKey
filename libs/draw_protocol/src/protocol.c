@@ -245,7 +245,7 @@ bool dg_protocol_header_valid(const DgProtocolHeader *header)
         header->magic == DG_PROTOCOL_MAGIC &&
         header->protocol_version == DG_PROTOCOL_VERSION &&
         header->message_type >= DG_MSG_C_HELLO &&
-        header->message_type <= DG_MSG_S_ERROR &&
+        header->message_type <= DG_MSG_C_SUBMIT_DRAWING &&
         header->payload_length <= DG_PROTOCOL_PAYLOAD_MAX;
 }
 
@@ -387,10 +387,15 @@ TgResult dg_protocol_encode_create_room(
     if (output == NULL || message == NULL) return TG_ERR_INVALID;
     DgWriter writer = {output, capacity, 0u, true};
     dg_writer_string(&writer, message->room_name, sizeof(message->room_name));
+    dg_writer_u32(&writer, message->min_players);
+    dg_writer_u32(&writer, message->max_players);
+    dg_writer_u8(&writer, message->is_public ? 1u : 0u);
+    dg_writer_u8(&writer, (uint8_t)message->mode);
+    dg_writer_u8(&writer, message->is_monochrome ? 1u : 0u);
+    dg_writer_u32(&writer, message->max_drawing_submit_seconds);
+    dg_writer_u32(&writer, message->max_prompt_submit_seconds);
     dg_writer_u16(&writer, message->canvas_width);
     dg_writer_u16(&writer, message->canvas_height);
-    dg_writer_u8(&writer, message->min_players);
-    dg_writer_u8(&writer, message->max_players);
     dg_writer_string(&writer, message->allowed_glyphs, sizeof(message->allowed_glyphs));
     dg_writer_string(&writer, message->prompt, sizeof(message->prompt));
     return dg_writer_result(&writer, length);
@@ -404,10 +409,21 @@ TgResult dg_protocol_decode_create_room(
     memset(message, 0, sizeof(*message));
     DgReader reader = {input, length, 0u, true};
     dg_reader_string(&reader, message->room_name, sizeof(message->room_name));
+    message->min_players = dg_reader_u32(&reader);
+    message->max_players = dg_reader_u32(&reader);
+    uint8_t is_public = dg_reader_u8(&reader);
+    uint8_t mode = dg_reader_u8(&reader);
+    uint8_t is_monochrome = dg_reader_u8(&reader);
+    if (is_public > 1u || mode > DG_ROOM_MODE_GUESS || is_monochrome > 1u) {
+        reader.valid = false;
+    }
+    message->is_public = is_public != 0u;
+    message->mode = (DgRoomMode)mode;
+    message->is_monochrome = is_monochrome != 0u;
+    message->max_drawing_submit_seconds = dg_reader_u32(&reader);
+    message->max_prompt_submit_seconds = dg_reader_u32(&reader);
     message->canvas_width = dg_reader_u16(&reader);
     message->canvas_height = dg_reader_u16(&reader);
-    message->min_players = dg_reader_u8(&reader);
-    message->max_players = dg_reader_u8(&reader);
     dg_reader_string(&reader, message->allowed_glyphs, sizeof(message->allowed_glyphs));
     dg_reader_string(&reader, message->prompt, sizeof(message->prompt));
     return dg_reader_result(&reader);
@@ -430,30 +446,6 @@ TgResult dg_protocol_decode_room_command(
     if (message == NULL || input == NULL) return TG_ERR_INVALID;
     DgReader reader = {input, length, 0u, true};
     message->room_id = dg_reader_u64(&reader);
-    return dg_reader_result(&reader);
-}
-
-TgResult dg_protocol_encode_ready(
-    uint8_t *output, size_t capacity, size_t *length, const DgReadyRequest *message
-)
-{
-    if (output == NULL || message == NULL) return TG_ERR_INVALID;
-    DgWriter writer = {output, capacity, 0u, true};
-    dg_writer_u64(&writer, message->room_id);
-    dg_writer_u8(&writer, message->ready ? 1u : 0u);
-    return dg_writer_result(&writer, length);
-}
-
-TgResult dg_protocol_decode_ready(
-    DgReadyRequest *message, const uint8_t *input, size_t length
-)
-{
-    if (message == NULL || input == NULL) return TG_ERR_INVALID;
-    DgReader reader = {input, length, 0u, true};
-    message->room_id = dg_reader_u64(&reader);
-    uint8_t ready = dg_reader_u8(&reader);
-    if (ready > 1u) reader.valid = false;
-    message->ready = ready != 0u;
     return dg_reader_result(&reader);
 }
 
@@ -503,17 +495,128 @@ TgResult dg_protocol_decode_guess(
     return dg_reader_result(&reader);
 }
 
+TgResult dg_protocol_encode_submit_prompt(
+    uint8_t *output, size_t capacity, size_t *length, const DgSubmitPromptRequest *message
+)
+{
+    if (output == NULL || message == NULL) return TG_ERR_INVALID;
+    DgWriter writer = {output, capacity, 0u, true};
+    dg_writer_u64(&writer, message->room_id);
+    dg_writer_string(&writer, message->text, sizeof(message->text));
+    return dg_writer_result(&writer, length);
+}
+
+TgResult dg_protocol_decode_submit_prompt(
+    DgSubmitPromptRequest *message, const uint8_t *input, size_t length
+)
+{
+    if (message == NULL || input == NULL) return TG_ERR_INVALID;
+    memset(message, 0, sizeof(*message));
+    DgReader reader = {input, length, 0u, true};
+    message->room_id = dg_reader_u64(&reader);
+    dg_reader_string(&reader, message->text, sizeof(message->text));
+    return dg_reader_result(&reader);
+}
+
+TgResult dg_protocol_encode_submit_drawing(
+    uint8_t *output, size_t capacity, size_t *length, const DgSubmitDrawingRequest *message
+)
+{
+    if (output == NULL || message == NULL) return TG_ERR_INVALID;
+    DgWriter writer = {output, capacity, 0u, true};
+    dg_writer_u64(&writer, message->room_id);
+    dg_encode_operation(&writer, &message->operation);
+    return dg_writer_result(&writer, length);
+}
+
+TgResult dg_protocol_decode_submit_drawing(
+    DgSubmitDrawingRequest *message, const uint8_t *input, size_t length
+)
+{
+    if (message == NULL || input == NULL) return TG_ERR_INVALID;
+    memset(message, 0, sizeof(*message));
+    DgReader reader = {input, length, 0u, true};
+    message->room_id = dg_reader_u64(&reader);
+    dg_decode_operation(&reader, &message->operation);
+    return dg_reader_result(&reader);
+}
+
+static void dg_encode_submission_view(DgWriter *writer, const DgSubmissionView *view)
+{
+    dg_writer_u8(writer, (uint8_t)view->type);
+    dg_writer_u64(writer, view->owner_participant_id);
+    dg_writer_u8(writer, view->is_blank ? 1u : 0u);
+    if (view->type == DG_WIRE_SUBMISSION_PROMPT) {
+        dg_writer_string(writer, view->prompt_text, sizeof(view->prompt_text));
+        return;
+    }
+    if (view->drawing.cells == NULL) {
+        writer->valid = false;
+        return;
+    }
+    dg_writer_u16(writer, view->drawing.width);
+    dg_writer_u16(writer, view->drawing.height);
+    dg_writer_u64(writer, view->drawing.revision);
+    size_t cell_count = (size_t)view->drawing.width * view->drawing.height;
+    for (size_t i = 0u; i < cell_count; ++i) {
+        dg_writer_u8(writer, (uint8_t)view->drawing.cells[i].glyph);
+        dg_writer_u8(writer, view->drawing.cells[i].color);
+    }
+}
+
+static void dg_decode_submission_view(DgReader *reader, DgSubmissionView *view)
+{
+    memset(view, 0, sizeof(*view));
+    uint8_t type = dg_reader_u8(reader);
+    if (type > DG_WIRE_SUBMISSION_DRAWING) {
+        reader->valid = false;
+        return;
+    }
+    view->type = (DgWireSubmissionType)type;
+    view->owner_participant_id = dg_reader_u64(reader);
+    uint8_t is_blank = dg_reader_u8(reader);
+    if (is_blank > 1u) {
+        reader->valid = false;
+        return;
+    }
+    view->is_blank = is_blank != 0u;
+    if (view->type == DG_WIRE_SUBMISSION_PROMPT) {
+        dg_reader_string(reader, view->prompt_text, sizeof(view->prompt_text));
+        return;
+    }
+    uint16_t width = dg_reader_u16(reader);
+    uint16_t height = dg_reader_u16(reader);
+    uint64_t revision = dg_reader_u64(reader);
+    size_t cell_count = (size_t)width * height;
+    if (!reader->valid || width == 0u || height == 0u ||
+        cell_count > (reader->length - reader->position) / 2u ||
+        dg_canvas_init(&view->drawing, width, height) != TG_OK) {
+        reader->valid = false;
+        return;
+    }
+    for (size_t i = 0u; reader->valid && i < cell_count; ++i) {
+        view->drawing.cells[i].glyph = (char)dg_reader_u8(reader);
+        view->drawing.cells[i].color = dg_reader_u8(reader);
+    }
+    view->drawing.revision = revision;
+}
+
 TgResult dg_protocol_encode_room_snapshot(
     uint8_t *output, size_t capacity, size_t *length, const DgRoomSnapshot *message
 )
 {
-    if (output == NULL || message == NULL || message->canvas.cells == NULL ||
-        message->participant_count > DG_ROOM_PLAYER_MAX) return TG_ERR_INVALID;
+    if (output == NULL || message == NULL ||
+        message->participant_count > DG_ROOM_PLAYER_MAX ||
+        message->thread_count > DG_ROOM_PLAYER_MAX) return TG_ERR_INVALID;
     DgWriter writer = {output, capacity, 0u, true};
     dg_writer_u64(&writer, message->room_id);
     dg_writer_string(&writer, message->room_name, sizeof(message->room_name));
+    dg_writer_string(&writer, message->code, sizeof(message->code));
+    dg_writer_u8(&writer, (uint8_t)message->mode);
     dg_writer_u8(&writer, (uint8_t)message->phase);
     dg_writer_u64(&writer, message->room_seq);
+    dg_writer_u32(&writer, message->round);
+    dg_writer_u32(&writer, message->total_rounds);
     dg_writer_u64(&writer, message->self_participant_id);
     dg_writer_u64(&writer, message->owner_participant_id);
     dg_writer_u64(&writer, message->drawer_participant_id);
@@ -524,17 +627,36 @@ TgResult dg_protocol_encode_room_snapshot(
         dg_writer_u64(&writer, participant->account_id);
         dg_writer_string(&writer, participant->display_name, sizeof(participant->display_name));
         dg_writer_u32(&writer, participant->score);
-        dg_writer_u8(&writer, participant->ready ? 1u : 0u);
         dg_writer_u8(&writer, participant->connected ? 1u : 0u);
     }
-    dg_writer_u16(&writer, message->canvas.width);
-    dg_writer_u16(&writer, message->canvas.height);
-    dg_writer_u64(&writer, message->canvas.revision);
-    size_t cell_count = (size_t)message->canvas.width * message->canvas.height;
-    for (size_t i = 0u; i < cell_count; ++i) {
-        dg_writer_u8(&writer, (uint8_t)message->canvas.cells[i].glyph);
-        dg_writer_u8(&writer, message->canvas.cells[i].color);
+
+    bool has_canvas = message->canvas.cells != NULL;
+    dg_writer_u8(&writer, has_canvas ? 1u : 0u);
+    if (has_canvas) {
+        dg_writer_u16(&writer, message->canvas.width);
+        dg_writer_u16(&writer, message->canvas.height);
+        dg_writer_u64(&writer, message->canvas.revision);
+        size_t cell_count = (size_t)message->canvas.width * message->canvas.height;
+        for (size_t i = 0u; i < cell_count; ++i) {
+            dg_writer_u8(&writer, (uint8_t)message->canvas.cells[i].glyph);
+            dg_writer_u8(&writer, message->canvas.cells[i].color);
+        }
     }
+
+    dg_writer_u8(&writer, message->has_priming_submission ? 1u : 0u);
+    if (message->has_priming_submission) {
+        dg_encode_submission_view(&writer, &message->priming_submission);
+    }
+
+    dg_writer_u8(&writer, message->thread_count);
+    for (uint8_t t = 0u; t < message->thread_count; ++t) {
+        const DgThreadView *thread = &message->threads[t];
+        dg_writer_u8(&writer, thread->submission_count);
+        for (uint8_t s = 0u; s < thread->submission_count; ++s) {
+            dg_encode_submission_view(&writer, &thread->submissions[s]);
+        }
+    }
+
     return dg_writer_result(&writer, length);
 }
 
@@ -548,13 +670,22 @@ TgResult dg_protocol_decode_room_snapshot(
     DgReader reader = {input, length, 0u, true};
     decoded.room_id = dg_reader_u64(&reader);
     dg_reader_string(&reader, decoded.room_name, sizeof(decoded.room_name));
-    decoded.phase = (DgRoomPhase)dg_reader_u8(&reader);
+    dg_reader_string(&reader, decoded.code, sizeof(decoded.code));
+    uint8_t mode = dg_reader_u8(&reader);
+    uint8_t phase = dg_reader_u8(&reader);
+    if (mode > DG_ROOM_MODE_GUESS || phase > DG_ROOM_CLOSING) {
+        reader.valid = false;
+    }
+    decoded.mode = (DgRoomMode)mode;
+    decoded.phase = (DgRoomPhase)phase;
     decoded.room_seq = dg_reader_u64(&reader);
+    decoded.round = dg_reader_u32(&reader);
+    decoded.total_rounds = dg_reader_u32(&reader);
     decoded.self_participant_id = dg_reader_u64(&reader);
     decoded.owner_participant_id = dg_reader_u64(&reader);
     decoded.drawer_participant_id = dg_reader_u64(&reader);
     decoded.participant_count = dg_reader_u8(&reader);
-    if (decoded.phase > DG_ROOM_CLOSING || decoded.participant_count > DG_ROOM_PLAYER_MAX) {
+    if (decoded.participant_count > DG_ROOM_PLAYER_MAX) {
         reader.valid = false;
     }
     for (uint8_t i = 0u; reader.valid && i < decoded.participant_count; ++i) {
@@ -563,26 +694,55 @@ TgResult dg_protocol_decode_room_snapshot(
         participant->account_id = dg_reader_u64(&reader);
         dg_reader_string(&reader, participant->display_name, sizeof(participant->display_name));
         participant->score = dg_reader_u32(&reader);
-        uint8_t ready = dg_reader_u8(&reader);
         uint8_t connected = dg_reader_u8(&reader);
-        if (ready > 1u || connected > 1u) reader.valid = false;
-        participant->ready = ready != 0u;
+        if (connected > 1u) reader.valid = false;
         participant->connected = connected != 0u;
     }
-    uint16_t width = dg_reader_u16(&reader);
-    uint16_t height = dg_reader_u16(&reader);
-    uint64_t revision = dg_reader_u64(&reader);
-    size_t cell_count = (size_t)width * height;
-    if (!reader.valid || width == 0u || height == 0u ||
-        cell_count > (reader.length - reader.position) / 2u ||
-        dg_canvas_init(&decoded.canvas, width, height) != TG_OK) {
+
+    uint8_t has_canvas = dg_reader_u8(&reader);
+    if (has_canvas > 1u) reader.valid = false;
+    if (reader.valid && has_canvas != 0u) {
+        uint16_t width = dg_reader_u16(&reader);
+        uint16_t height = dg_reader_u16(&reader);
+        uint64_t revision = dg_reader_u64(&reader);
+        size_t cell_count = (size_t)width * height;
+        if (!reader.valid || width == 0u || height == 0u ||
+            cell_count > (reader.length - reader.position) / 2u ||
+            dg_canvas_init(&decoded.canvas, width, height) != TG_OK) {
+            reader.valid = false;
+        }
+        for (size_t i = 0u; reader.valid && i < cell_count; ++i) {
+            decoded.canvas.cells[i].glyph = (char)dg_reader_u8(&reader);
+            decoded.canvas.cells[i].color = dg_reader_u8(&reader);
+        }
+        if (reader.valid) {
+            decoded.canvas.revision = revision;
+        }
+    }
+
+    uint8_t has_priming = dg_reader_u8(&reader);
+    if (has_priming > 1u) reader.valid = false;
+    if (reader.valid && has_priming != 0u) {
+        decoded.has_priming_submission = true;
+        dg_decode_submission_view(&reader, &decoded.priming_submission);
+    }
+
+    decoded.thread_count = dg_reader_u8(&reader);
+    if (decoded.thread_count > DG_ROOM_PLAYER_MAX) {
         reader.valid = false;
     }
-    for (size_t i = 0u; reader.valid && i < cell_count; ++i) {
-        decoded.canvas.cells[i].glyph = (char)dg_reader_u8(&reader);
-        decoded.canvas.cells[i].color = dg_reader_u8(&reader);
+    for (uint8_t t = 0u; reader.valid && t < decoded.thread_count; ++t) {
+        DgThreadView *thread = &decoded.threads[t];
+        thread->submission_count = dg_reader_u8(&reader);
+        if (thread->submission_count > DG_ROOM_PLAYER_MAX) {
+            reader.valid = false;
+            break;
+        }
+        for (uint8_t s = 0u; reader.valid && s < thread->submission_count; ++s) {
+            dg_decode_submission_view(&reader, &thread->submissions[s]);
+        }
     }
-    decoded.canvas.revision = revision;
+
     if (dg_reader_result(&reader) != TG_OK) {
         dg_room_snapshot_destroy(&decoded);
         return TG_ERR_INVALID;
@@ -600,16 +760,15 @@ TgResult dg_protocol_encode_room_delta(
     dg_writer_u64(&writer, message->room_id);
     dg_writer_u64(&writer, message->room_seq);
     dg_writer_u8(&writer, (uint8_t)message->phase);
+    dg_writer_u32(&writer, message->round);
     dg_writer_u64(&writer, message->owner_participant_id);
     dg_writer_u64(&writer, message->drawer_participant_id);
     dg_writer_u64(&writer, message->canvas_revision);
     dg_writer_u64(&writer, message->participant_id);
-    uint8_t flags = (message->has_ready_change ? 1u : 0u) |
-        (message->participant_ready ? 2u : 0u) |
-        (message->clear_canvas ? 4u : 0u) |
-        (message->has_draw ? 8u : 0u) |
-        (message->has_connection_change ? 16u : 0u) |
-        (message->participant_connected ? 32u : 0u);
+    uint8_t flags = (message->clear_canvas ? 1u : 0u) |
+        (message->has_draw ? 2u : 0u) |
+        (message->has_connection_change ? 4u : 0u) |
+        (message->participant_connected ? 8u : 0u);
     dg_writer_u8(&writer, flags);
     dg_writer_string(&writer, message->description, sizeof(message->description));
     if (message->has_draw) dg_encode_operation(&writer, &message->draw);
@@ -626,18 +785,17 @@ TgResult dg_protocol_decode_room_delta(
     message->room_id = dg_reader_u64(&reader);
     message->room_seq = dg_reader_u64(&reader);
     message->phase = (DgRoomPhase)dg_reader_u8(&reader);
+    message->round = dg_reader_u32(&reader);
     message->owner_participant_id = dg_reader_u64(&reader);
     message->drawer_participant_id = dg_reader_u64(&reader);
     message->canvas_revision = dg_reader_u64(&reader);
     message->participant_id = dg_reader_u64(&reader);
     uint8_t flags = dg_reader_u8(&reader);
-    if (message->phase > DG_ROOM_CLOSING || (flags & 0xc0u) != 0u) reader.valid = false;
-    message->has_ready_change = (flags & 1u) != 0u;
-    message->participant_ready = (flags & 2u) != 0u;
-    message->clear_canvas = (flags & 4u) != 0u;
-    message->has_draw = (flags & 8u) != 0u;
-    message->has_connection_change = (flags & 16u) != 0u;
-    message->participant_connected = (flags & 32u) != 0u;
+    if (message->phase > DG_ROOM_CLOSING || (flags & 0xf0u) != 0u) reader.valid = false;
+    message->clear_canvas = (flags & 1u) != 0u;
+    message->has_draw = (flags & 2u) != 0u;
+    message->has_connection_change = (flags & 4u) != 0u;
+    message->participant_connected = (flags & 8u) != 0u;
     dg_reader_string(&reader, message->description, sizeof(message->description));
     if (message->has_draw) dg_decode_operation(&reader, &message->draw);
     return dg_reader_result(&reader);

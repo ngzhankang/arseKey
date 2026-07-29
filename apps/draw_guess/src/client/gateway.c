@@ -29,19 +29,6 @@ TgResult dg_gateway_create_room(DgOnlineGateway gateway, uint64_t request_id, Dg
     return gateway.ops->create_room(gateway.state, request_id, events);
 }
 
-TgResult dg_gateway_set_ready(
-    DgOnlineGateway gateway,
-    uint64_t request_id,
-    bool ready,
-    DgEventQueue *events
-)
-{
-    if (!dg_gateway_valid(gateway) || gateway.ops->set_ready == NULL) {
-        return TG_ERR_UNSUPPORTED;
-    }
-    return gateway.ops->set_ready(gateway.state, request_id, ready, events);
-}
-
 TgResult dg_gateway_start_room(DgOnlineGateway gateway, uint64_t request_id, DgEventQueue *events)
 {
     if (!dg_gateway_valid(gateway) || gateway.ops->start_room == NULL) {

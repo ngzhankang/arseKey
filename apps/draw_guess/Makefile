@@ -5,7 +5,7 @@ APP_SRCS := $(wildcard src/*.c) \
 	$(wildcard src/client/*.c) \
 	$(wildcard src/adapters/*.c) \
 	$(wildcard src/testing/*.c)
-APP_LIBS := draw_room draw_protocol draw_canvas
+APP_LIBS := draw_room draw_game draw_protocol draw_canvas
 APP_CORESTACK_LIBS := tui
 APP_CPPFLAGS := -Isrc
 

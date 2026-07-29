@@ -76,13 +76,21 @@ static TgResult dg_client_switch_page(DgClientApp *app, DgPageSlotId next_slot)
     return TG_OK;
 }
 
+/* Shallow-copies `next` from `*source`, then deep-copies the top-level canvas.
+ * `threads`/`priming_submission` (relay-mode gallery data) are not reachable
+ * from any snapshot this build can produce yet (see draw_room's mode gate),
+ * so they stay shallow-copied; deep-copy them too before Phase 3 wires up
+ * relay-mode snapshots, or this becomes a double-free once the source event
+ * payload is destroyed. */
 static TgResult dg_client_replace_snapshot(DgClientApp *app, const DgRoomSnapshot *source)
 {
     DgRoomSnapshot next = *source;
     memset(&next.canvas, 0, sizeof(next.canvas));
-    TgResult result = dg_canvas_clone(&next.canvas, &source->canvas);
-    if (result != TG_OK) {
-        return result;
+    if (source->canvas.cells != NULL) {
+        TgResult result = dg_canvas_clone(&next.canvas, &source->canvas);
+        if (result != TG_OK) {
+            return result;
+        }
     }
 
     if (app->online.has_room) {
@@ -135,15 +143,6 @@ static TgResult dg_client_apply_delta(DgClientApp *app, const DgRoomDelta *delta
     app->online.room.phase = delta->phase;
     app->online.room.owner_participant_id = delta->owner_participant_id;
     app->online.room.drawer_participant_id = delta->drawer_participant_id;
-    if (delta->has_ready_change) {
-        DgParticipantView *participant = dg_client_find_participant(
-            &app->online.room,
-            delta->participant_id
-        );
-        if (participant != NULL) {
-            participant->ready = delta->participant_ready;
-        }
-    }
     if (delta->has_connection_change) {
         DgParticipantView *participant = dg_client_find_participant(
             &app->online.room,
@@ -203,19 +202,6 @@ static TgResult dg_client_dispatch_online(DgClientApp *app, const DgClientComman
         return dg_gateway_connect(app->gateway, command->request_id, &app->events);
     case DG_COMMAND_ONLINE_CREATE_ROOM:
         return dg_gateway_create_room(app->gateway, command->request_id, &app->events);
-    case DG_COMMAND_ONLINE_READY: {
-        bool ready = true;
-        if (app->online.has_room) {
-            DgParticipantView *participant = dg_client_find_participant(
-                &app->online.room,
-                app->online.self_participant_id
-            );
-            if (participant != NULL) {
-                ready = !participant->ready;
-            }
-        }
-        return dg_gateway_set_ready(app->gateway, command->request_id, ready, &app->events);
-    }
     case DG_COMMAND_ONLINE_START:
         return dg_gateway_start_room(app->gateway, command->request_id, &app->events);
     case DG_COMMAND_ONLINE_MOVE_CURSOR:
