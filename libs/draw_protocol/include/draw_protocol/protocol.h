@@ -23,7 +23,6 @@ typedef enum DgMessageType {
     DG_MSG_S_JOIN_ROOM_RESULT,
     DG_MSG_S_ROOM_SNAPSHOT,
     DG_MSG_S_ROOM_EVENT,
-    DG_MSG_C_PLAYER_READY,
     DG_MSG_C_START_GAME,
     DG_MSG_C_DRAW_OPERATION,
     DG_MSG_S_DRAW_ACCEPTED,
@@ -32,7 +31,9 @@ typedef enum DgMessageType {
     DG_MSG_S_GUESS_RESULT,
     DG_MSG_C_RESUME_ROOM,
     DG_MSG_S_RESUME_ROOM_RESULT,
-    DG_MSG_S_ERROR
+    DG_MSG_S_ERROR,
+    DG_MSG_C_SUBMIT_PROMPT,
+    DG_MSG_C_SUBMIT_DRAWING
 } DgMessageType;
 
 typedef struct DgProtocolHeader {
@@ -54,10 +55,16 @@ typedef struct DgHelloResponse {
 
 typedef struct DgCreateRoomRequest {
     char room_name[64];
+    uint32_t min_players;
+    uint32_t max_players;
+    bool is_public;
+    DgRoomMode mode;
+    bool is_monochrome;
+    uint32_t max_drawing_submit_seconds;
+    uint32_t max_prompt_submit_seconds;
+    /* guess-mode-only fields, ignored when mode == DG_ROOM_MODE_RELAY */
     uint16_t canvas_width;
     uint16_t canvas_height;
-    uint8_t min_players;
-    uint8_t max_players;
     char allowed_glyphs[64];
     char prompt[64];
 } DgCreateRoomRequest;
@@ -65,11 +72,6 @@ typedef struct DgCreateRoomRequest {
 typedef struct DgRoomCommandRequest {
     uint64_t room_id;
 } DgRoomCommandRequest;
-
-typedef struct DgReadyRequest {
-    uint64_t room_id;
-    bool ready;
-} DgReadyRequest;
 
 typedef struct DgDrawRequest {
     uint64_t room_id;
@@ -80,6 +82,16 @@ typedef struct DgGuessRequest {
     uint64_t room_id;
     char guess[64];
 } DgGuessRequest;
+
+typedef struct DgSubmitPromptRequest {
+    uint64_t room_id;
+    char text[128];
+} DgSubmitPromptRequest;
+
+typedef struct DgSubmitDrawingRequest {
+    uint64_t room_id;
+    DgDrawOperation operation;
+} DgSubmitDrawingRequest;
 
 typedef enum DgProtocolErrorCode {
     DG_PROTOCOL_ERROR_BAD_MESSAGE = 1,
@@ -168,17 +180,6 @@ TgResult dg_protocol_decode_room_command(
     const uint8_t *input,
     size_t length
 );
-TgResult dg_protocol_encode_ready(
-    uint8_t *output,
-    size_t capacity,
-    size_t *length,
-    const DgReadyRequest *message
-);
-TgResult dg_protocol_decode_ready(
-    DgReadyRequest *message,
-    const uint8_t *input,
-    size_t length
-);
 TgResult dg_protocol_encode_draw(
     uint8_t *output,
     size_t capacity,
@@ -198,6 +199,28 @@ TgResult dg_protocol_encode_guess(
 );
 TgResult dg_protocol_decode_guess(
     DgGuessRequest *message,
+    const uint8_t *input,
+    size_t length
+);
+TgResult dg_protocol_encode_submit_prompt(
+    uint8_t *output,
+    size_t capacity,
+    size_t *length,
+    const DgSubmitPromptRequest *message
+);
+TgResult dg_protocol_decode_submit_prompt(
+    DgSubmitPromptRequest *message,
+    const uint8_t *input,
+    size_t length
+);
+TgResult dg_protocol_encode_submit_drawing(
+    uint8_t *output,
+    size_t capacity,
+    size_t *length,
+    const DgSubmitDrawingRequest *message
+);
+TgResult dg_protocol_decode_submit_drawing(
+    DgSubmitDrawingRequest *message,
     const uint8_t *input,
     size_t length
 );

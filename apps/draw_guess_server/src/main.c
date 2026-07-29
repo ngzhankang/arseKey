@@ -48,10 +48,11 @@ static int dg_server_self_test(void)
     DgCreateRoomRequest request;
     memset(&request, 0, sizeof(request));
     snprintf(request.room_name, sizeof(request.room_name), "server test");
-    request.canvas_width = 12u;
-    request.canvas_height = 6u;
     request.min_players = 1u;
     request.max_players = 4u;
+    request.mode = DG_ROOM_MODE_GUESS;
+    request.canvas_width = 12u;
+    request.canvas_height = 6u;
     snprintf(request.allowed_glyphs, sizeof(request.allowed_glyphs), " #.");
     snprintf(request.prompt, sizeof(request.prompt), "cat");
     DgRoomBinding binding;

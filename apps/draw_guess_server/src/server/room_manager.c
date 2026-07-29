@@ -20,14 +20,23 @@ static bool dg_room_manager_printable_text(const char *text)
 static bool dg_room_manager_request_valid(const DgCreateRoomRequest *request)
 {
     if (request == NULL || !dg_room_manager_printable_text(request->room_name) ||
-        !dg_room_manager_printable_text(request->prompt) ||
-        !dg_room_manager_printable_text(request->allowed_glyphs) || request->canvas_width == 0u ||
-        request->canvas_height == 0u || request->min_players == 0u ||
-        request->max_players < request->min_players || request->max_players > DG_ROOM_PLAYER_MAX) {
+        request->min_players == 0u || request->max_players < request->min_players ||
+        request->max_players > DG_ROOM_PLAYER_MAX ||
+        (request->mode != DG_ROOM_MODE_RELAY && request->mode != DG_ROOM_MODE_GUESS)) {
         return false;
     }
-    size_t cell_count = (size_t)request->canvas_width * request->canvas_height;
-    return cell_count <= DG_SERVER_CANVAS_CELL_MAX;
+    if (request->mode == DG_ROOM_MODE_GUESS) {
+        if (!dg_room_manager_printable_text(request->prompt) ||
+            !dg_room_manager_printable_text(request->allowed_glyphs) ||
+            request->canvas_width == 0u || request->canvas_height == 0u) {
+            return false;
+        }
+        size_t cell_count = (size_t)request->canvas_width * request->canvas_height;
+        if (cell_count > DG_SERVER_CANVAS_CELL_MAX) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool dg_room_manager_close_if_empty(DgRoomManager *manager, uint64_t room_id)
@@ -40,10 +49,8 @@ bool dg_room_manager_close_if_empty(DgRoomManager *manager, uint64_t room_id)
         if (!slot->active || slot->room.room_id != room_id) {
             continue;
         }
-        for (uint8_t participant = 0u; participant < slot->room.participant_count; ++participant) {
-            if (slot->room.participants[participant].view.connected) {
-                return false;
-            }
+        if (slot->room.participant_count > 0u) {
+            return false;
         }
         dg_room_destroy(&slot->room);
         memset(slot, 0, sizeof(*slot));
@@ -129,17 +136,23 @@ TgResult dg_room_manager_create(
         return TG_ERR_NOMEM;
     }
 
-    DgRoomRules rules;
-    memset(&rules, 0, sizeof(rules));
-    rules.canvas_width = request->canvas_width;
-    rules.canvas_height = request->canvas_height;
-    rules.min_players = request->min_players;
-    rules.max_players = request->max_players;
-    snprintf(rules.allowed_glyphs, sizeof(rules.allowed_glyphs), "%s", request->allowed_glyphs);
-    snprintf(rules.prompt, sizeof(rules.prompt), "%s", request->prompt);
+    DgRoomConfig config;
+    memset(&config, 0, sizeof(config));
+    config.min_players = request->min_players;
+    config.max_players = request->max_players;
+    config.is_public = request->is_public;
+    snprintf(config.room_name, sizeof(config.room_name), "%s", request->room_name);
+    config.mode = request->mode;
+    config.rule.is_monochrome = request->is_monochrome;
+    config.rule.max_drawing_submit_seconds = request->max_drawing_submit_seconds;
+    config.rule.max_prompt_submit_seconds = request->max_prompt_submit_seconds;
+    config.canvas_width = request->canvas_width;
+    config.canvas_height = request->canvas_height;
+    snprintf(config.allowed_glyphs, sizeof(config.allowed_glyphs), "%s", request->allowed_glyphs);
+    snprintf(config.prompt, sizeof(config.prompt), "%s", request->prompt);
 
     uint64_t room_id = manager->next_room_id++;
-    TgResult result = dg_room_init(&slot->room, room_id, request->room_name, &rules);
+    TgResult result = dg_room_init(&slot->room, room_id, &config);
     if (result != TG_OK) {
         return result;
     }

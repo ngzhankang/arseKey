@@ -433,10 +433,11 @@ static TgResult dg_tcp_create_room_impl(void *state, uint64_t request_id, DgEven
     DgCreateRoomRequest request;
     memset(&request, 0, sizeof(request));
     snprintf(request.room_name, sizeof(request.room_name), "Architecture Lab");
-    request.canvas_width = 48u;
-    request.canvas_height = 16u;
     request.min_players = 1u;
     request.max_players = 8u;
+    request.mode = DG_ROOM_MODE_GUESS;
+    request.canvas_width = 48u;
+    request.canvas_height = 16u;
     snprintf(request.allowed_glyphs, sizeof(request.allowed_glyphs), " <>/\\|_-.oO#*@+");
     snprintf(request.prompt, sizeof(request.prompt), "cat");
     uint8_t payload[512];
@@ -444,22 +445,6 @@ static TgResult dg_tcp_create_room_impl(void *state, uint64_t request_id, DgEven
     result = dg_protocol_encode_create_room(payload, sizeof(payload), &payload_length, &request);
     return result == TG_OK
         ? dg_tcp_queue_frame(gateway, DG_MSG_C_CREATE_ROOM, request_id, payload, payload_length)
-        : result;
-}
-
-static TgResult dg_tcp_ready_impl(
-    void *state, uint64_t request_id, bool ready, DgEventQueue *events
-)
-{
-    DgTcpGateway *gateway = state;
-    TgResult result = dg_tcp_require_ready(gateway, request_id, events);
-    if (result != TG_OK || gateway->phase != DG_TCP_READY) return result;
-    DgReadyRequest request = {gateway->room_id, ready};
-    uint8_t payload[32];
-    size_t payload_length = 0u;
-    result = dg_protocol_encode_ready(payload, sizeof(payload), &payload_length, &request);
-    return result == TG_OK
-        ? dg_tcp_queue_frame(gateway, DG_MSG_C_PLAYER_READY, request_id, payload, payload_length)
         : result;
 }
 
@@ -523,7 +508,6 @@ static const DgOnlineGatewayOps DG_TCP_OPS = {
     .poll = dg_tcp_poll_impl,
     .connect = dg_tcp_connect_impl,
     .create_room = dg_tcp_create_room_impl,
-    .set_ready = dg_tcp_ready_impl,
     .start_room = dg_tcp_start_impl,
     .draw = dg_tcp_draw_impl,
     .guess = dg_tcp_guess_impl

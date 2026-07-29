@@ -98,17 +98,19 @@ static uint64_t dg_test_join_player(DgRoom *room, uint64_t account_id, const cha
 
 static bool dg_test_room_state_machine(void)
 {
-    DgRoomRules rules;
-    memset(&rules, 0, sizeof(rules));
-    rules.canvas_width = 8u;
-    rules.canvas_height = 4u;
-    rules.min_players = 2u;
-    rules.max_players = 4u;
-    snprintf(rules.allowed_glyphs, sizeof(rules.allowed_glyphs), " #.");
-    snprintf(rules.prompt, sizeof(rules.prompt), "cat");
+    DgRoomConfig config;
+    memset(&config, 0, sizeof(config));
+    snprintf(config.room_name, sizeof(config.room_name), "test room");
+    config.min_players = 2u;
+    config.max_players = 4u;
+    config.mode = DG_ROOM_MODE_GUESS;
+    config.canvas_width = 8u;
+    config.canvas_height = 4u;
+    snprintf(config.allowed_glyphs, sizeof(config.allowed_glyphs), " #.");
+    snprintf(config.prompt, sizeof(config.prompt), "cat");
 
     DgRoom room;
-    DG_CHECK(dg_room_init(&room, 42u, "test room", &rules) == TG_OK);
+    DG_CHECK(dg_room_init(&room, 42u, &config) == TG_OK);
     uint64_t owner = dg_test_join_player(&room, 10u, "owner");
     uint64_t guesser = dg_test_join_player(&room, 11u, "guesser");
     DG_CHECK(owner != 0u && guesser != 0u);
@@ -116,18 +118,10 @@ static bool dg_test_room_state_machine(void)
     DgRoomEvent event;
     DgRoomEffectList effects;
     memset(&event, 0, sizeof(event));
-    event.type = DG_ROOM_EVENT_PLAYER_READY;
-    event.participant_id = owner;
-    event.data.ready = true;
-    DG_CHECK(dg_room_apply_event(&room, &event, &effects) == TG_OK);
-    event.participant_id = guesser;
-    DG_CHECK(dg_room_apply_event(&room, &event, &effects) == TG_OK);
-
-    memset(&event, 0, sizeof(event));
     event.type = DG_ROOM_EVENT_START_REQUEST;
     event.participant_id = owner;
     DG_CHECK(dg_room_apply_event(&room, &event, &effects) == TG_OK);
-    DG_CHECK(room.phase == DG_ROOM_DRAWING);
+    DG_CHECK(room.phase == DG_ROOM_GUESS_DRAWING);
     DG_CHECK(room.drawer_participant_id == owner);
 
     memset(&event, 0, sizeof(event));
@@ -151,7 +145,7 @@ static bool dg_test_room_state_machine(void)
     event.participant_id = guesser;
     snprintf(event.data.guess, sizeof(event.data.guess), "cat");
     DG_CHECK(dg_room_apply_event(&room, &event, &effects) == TG_OK);
-    DG_CHECK(room.phase == DG_ROOM_ROUND_RESULT);
+    DG_CHECK(room.phase == DG_ROOM_GUESS_ROUND_RESULT);
 
     dg_room_destroy(&room);
     return true;
@@ -194,14 +188,13 @@ static bool dg_test_client_vertical_slice(void)
 
     memset(&input, 0, sizeof(input));
     input.requested_page = DG_PAGE_ROOM;
-    input.ready = true;
     DG_CHECK(dg_client_app_frame(&app, &input) == TG_OK);
 
     memset(&input, 0, sizeof(input));
     input.requested_page = -1;
     input.start = true;
     DG_CHECK(dg_client_app_frame(&app, &input) == TG_OK);
-    DG_CHECK(app.online.room.phase == DG_ROOM_DRAWING);
+    DG_CHECK(app.online.room.phase == DG_ROOM_GUESS_DRAWING);
 
     uint64_t revision_before = app.online.room.canvas.revision;
     memset(&input, 0, sizeof(input));
@@ -295,25 +288,10 @@ static bool dg_test_has_room(const DgClientApp *app, uint64_t argument)
     return app->online.has_room;
 }
 
-static bool dg_test_self_ready(const DgClientApp *app, uint64_t argument)
-{
-    (void)argument;
-    if (!app->online.has_room) {
-        return false;
-    }
-    for (uint8_t i = 0u; i < app->online.room.participant_count; ++i) {
-        const DgParticipantView *participant = &app->online.room.participants[i];
-        if (participant->participant_id == app->online.self_participant_id) {
-            return participant->ready;
-        }
-    }
-    return false;
-}
-
 static bool dg_test_is_drawing(const DgClientApp *app, uint64_t argument)
 {
     (void)argument;
-    return app->online.has_room && app->online.room.phase == DG_ROOM_DRAWING;
+    return app->online.has_room && app->online.room.phase == DG_ROOM_GUESS_DRAWING;
 }
 
 static bool dg_test_canvas_revision_reached(const DgClientApp *app, uint64_t revision)
@@ -354,11 +332,7 @@ int dg_tcp_integration_test_run(const char *host, uint16_t port)
     if (valid) {
         memset(&input, 0, sizeof(input));
         input.requested_page = DG_PAGE_ROOM;
-        input.ready = true;
         (void)dg_client_app_frame(&app, &input);
-        valid = dg_test_drive_until(&app, dg_test_self_ready, 0u);
-    }
-    if (valid) {
         memset(&input, 0, sizeof(input));
         input.requested_page = -1;
         input.start = true;
@@ -377,7 +351,7 @@ int dg_tcp_integration_test_run(const char *host, uint16_t port)
     if (!valid) {
         fprintf(stderr, "TCP integration failed: %s\n", app.status);
     } else {
-        printf("[PASS] TCP hello -> create -> ready -> start -> draw\n");
+        printf("[PASS] TCP hello -> create -> start -> draw\n");
     }
     dg_client_app_destroy(&app);
     dg_tcp_gateway_destroy(&tcp);

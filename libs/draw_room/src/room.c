@@ -47,6 +47,7 @@ static TgResult dg_room_reject(
     effect->request_id = event->client_request_id;
     effect->room_seq = room->next_event_seq;
     effect->phase = room->phase;
+    effect->round = room->has_session ? room->session.round : 0u;
     effect->canvas_revision = room->canvas.revision;
     dg_copy_string(effect->description, sizeof(effect->description), reason);
     return TG_OK;
@@ -70,6 +71,7 @@ static TgResult dg_room_broadcast(
     effect->request_id = event->client_request_id;
     effect->room_seq = ++room->next_event_seq;
     effect->phase = room->phase;
+    effect->round = room->has_session ? room->session.round : 0u;
     effect->canvas_revision = room->canvas.revision;
     effect->clear_canvas = clear_canvas;
     effect->has_draw = draw != NULL;
@@ -80,17 +82,84 @@ static TgResult dg_room_broadcast(
     return TG_OK;
 }
 
-static bool dg_room_all_ready(const DgRoom *room)
+static void dg_room_remove_participant(DgRoom *room, uint64_t participant_id)
 {
-    if (room->participant_count < room->rules.min_players) {
-        return false;
-    }
+    uint8_t index = 0u;
+    bool found = false;
     for (uint8_t i = 0u; i < room->participant_count; ++i) {
-        if (!room->participants[i].view.ready) {
-            return false;
+        if (room->participants[i].view.participant_id == participant_id) {
+            index = i;
+            found = true;
+            break;
         }
     }
-    return true;
+    if (!found) {
+        return;
+    }
+
+    bool was_owner = (participant_id == room->owner_participant_id);
+    for (uint8_t i = index; i + 1u < room->participant_count; ++i) {
+        room->participants[i] = room->participants[i + 1u];
+    }
+    --room->participant_count;
+
+    if (room->participant_count == 0u) {
+        room->owner_participant_id = 0u;
+    } else if (was_owner) {
+        /* Domain model calls this appointRandomHost(); the first remaining
+         * participant is picked deterministically rather than at random. */
+        room->owner_participant_id = room->participants[0].view.participant_id;
+    }
+}
+
+static void dg_room_record_blank_submission(DgRoom *room, uint64_t participant_id)
+{
+    if (dg_game_session_has_submitted_this_round(&room->session, participant_id)) {
+        return;
+    }
+
+    DgSubmission blank;
+    memset(&blank, 0, sizeof(blank));
+    blank.owner_participant_id = participant_id;
+    blank.is_blank = true;
+    blank.type = dg_game_session_submission_type_this_round(&room->session);
+    if (blank.type == DG_SUBMISSION_DRAWING) {
+        if (dg_canvas_init(&blank.drawing, room->session.canvas_width, room->session.canvas_height) != TG_OK) {
+            return;
+        }
+    }
+
+    (void)dg_game_session_record_submission(&room->session, participant_id, &blank);
+    if (blank.type == DG_SUBMISSION_DRAWING) {
+        dg_canvas_destroy(&blank.drawing);
+    }
+}
+
+static void dg_room_advance_if_round_complete(DgRoom *room)
+{
+    if (!dg_game_session_round_complete(&room->session)) {
+        return;
+    }
+    (void)dg_game_session_advance_round(&room->session);
+    if (room->session.finished) {
+        room->phase = DG_ROOM_GALLERY;
+    } else {
+        room->phase = (dg_game_session_submission_type_this_round(&room->session) == DG_SUBMISSION_PROMPT)
+            ? DG_ROOM_PROMPT_ROUND
+            : DG_ROOM_DRAWING_ROUND;
+    }
+}
+
+static void dg_room_disconnection_handling(DgRoom *room, uint64_t participant_id)
+{
+    if (room->config.mode != DG_ROOM_MODE_RELAY || !room->has_session) {
+        return;
+    }
+    if (room->phase != DG_ROOM_PROMPT_ROUND && room->phase != DG_ROOM_DRAWING_ROUND) {
+        return;
+    }
+    dg_room_record_blank_submission(room, participant_id);
+    dg_room_advance_if_round_complete(room);
 }
 
 static TgResult dg_room_join(
@@ -102,7 +171,7 @@ static TgResult dg_room_join(
     if (room->phase != DG_ROOM_WAITING) {
         return dg_room_reject(room, event, effects, "room has already started");
     }
-    if (room->participant_count >= room->rules.max_players) {
+    if (room->participant_count >= room->config.max_players) {
         return dg_room_reject(room, event, effects, "room is full");
     }
 
@@ -126,37 +195,6 @@ static TgResult dg_room_join(
     return dg_room_broadcast(room, &assigned, effects, "player joined", false, NULL);
 }
 
-static TgResult dg_room_ready(
-    DgRoom *room,
-    const DgRoomEvent *event,
-    DgRoomEffectList *effects
-)
-{
-    DgRoomParticipant *participant = dg_room_find_participant(room, event->participant_id);
-    if (participant == NULL) {
-        return dg_room_reject(room, event, effects, "participant not found");
-    }
-    if (room->phase != DG_ROOM_WAITING) {
-        return dg_room_reject(room, event, effects, "ready is only valid while waiting");
-    }
-
-    participant->view.ready = event->data.ready;
-    TgResult result = dg_room_broadcast(
-        room,
-        event,
-        effects,
-        participant->view.ready ? "player ready" : "player not ready",
-        false,
-        NULL
-    );
-    if (result == TG_OK) {
-        DgRoomEffect *effect = &effects->items[effects->count - 1u];
-        effect->has_ready_change = true;
-        effect->participant_ready = participant->view.ready;
-    }
-    return result;
-}
-
 static TgResult dg_room_start(
     DgRoom *room,
     const DgRoomEvent *event,
@@ -169,17 +207,117 @@ static TgResult dg_room_start(
     if (room->phase != DG_ROOM_WAITING) {
         return dg_room_reject(room, event, effects, "room is not waiting");
     }
-    if (!dg_room_all_ready(room)) {
-        return dg_room_reject(room, event, effects, "not all players are ready");
+    if (room->participant_count < room->config.min_players) {
+        return dg_room_reject(room, event, effects, "not enough players");
     }
 
-    room->phase = DG_ROOM_DRAWING;
+    if (room->config.mode == DG_ROOM_MODE_RELAY) {
+        uint64_t participant_ids[DG_ROOM_PLAYER_MAX];
+        for (uint8_t i = 0u; i < room->participant_count; ++i) {
+            participant_ids[i] = room->participants[i].view.participant_id;
+        }
+        TgResult result = dg_game_session_init(
+            &room->session,
+            &room->config.rule,
+            participant_ids,
+            room->participant_count,
+            DG_ROOM_RELAY_CANVAS_WIDTH,
+            DG_ROOM_RELAY_CANVAS_HEIGHT
+        );
+        if (result != TG_OK) {
+            return dg_room_reject(room, event, effects, "failed to start game session");
+        }
+        room->has_session = true;
+        room->phase = DG_ROOM_PROMPT_ROUND;
+        return dg_room_broadcast(room, event, effects, "relay game started", false, NULL);
+    }
+
     room->drawer_participant_id = room->owner_participant_id;
     for (uint8_t i = 0u; i < room->participant_count; ++i) {
         room->participants[i].guessed_current_prompt = false;
     }
     dg_canvas_clear(&room->canvas);
+    room->phase = DG_ROOM_GUESS_DRAWING;
     return dg_room_broadcast(room, event, effects, "round started", true, NULL);
+}
+
+static TgResult dg_room_submit_prompt(
+    DgRoom *room,
+    const DgRoomEvent *event,
+    DgRoomEffectList *effects
+)
+{
+    if (room->config.mode != DG_ROOM_MODE_RELAY || !room->has_session) {
+        return dg_room_reject(room, event, effects, "no active relay game session");
+    }
+    if (dg_game_session_submission_type_this_round(&room->session) != DG_SUBMISSION_PROMPT) {
+        return dg_room_reject(room, event, effects, "this round expects a drawing, not a prompt");
+    }
+    if (dg_room_find_participant(room, event->participant_id) == NULL) {
+        return dg_room_reject(room, event, effects, "participant not found");
+    }
+
+    DgSubmission submission;
+    memset(&submission, 0, sizeof(submission));
+    submission.type = DG_SUBMISSION_PROMPT;
+    submission.owner_participant_id = event->participant_id;
+    dg_copy_string(submission.prompt_text, sizeof(submission.prompt_text), event->data.prompt_text);
+
+    TgResult result = dg_game_session_record_submission(&room->session, event->participant_id, &submission);
+    if (result != TG_OK) {
+        return dg_room_reject(room, event, effects, "prompt submission rejected");
+    }
+
+    dg_room_advance_if_round_complete(room);
+    return dg_room_broadcast(room, event, effects, "prompt submitted", false, NULL);
+}
+
+static TgResult dg_room_submit_drawing(
+    DgRoom *room,
+    const DgRoomEvent *event,
+    DgRoomEffectList *effects
+)
+{
+    if (room->config.mode != DG_ROOM_MODE_RELAY || !room->has_session) {
+        return dg_room_reject(room, event, effects, "no active relay game session");
+    }
+    if (dg_game_session_submission_type_this_round(&room->session) != DG_SUBMISSION_DRAWING) {
+        return dg_room_reject(room, event, effects, "this round expects a prompt, not a drawing");
+    }
+    if (dg_room_find_participant(room, event->participant_id) == NULL) {
+        return dg_room_reject(room, event, effects, "participant not found");
+    }
+
+    DgDrawOperation operation = event->data.draw;
+    if (room->session.rule.is_monochrome) {
+        for (uint16_t i = 0u; i < operation.patch_count; ++i) {
+            operation.patches[i].cell.color = 0u;
+        }
+    }
+    operation.expected_canvas_revision = 0u;
+
+    DgSubmission submission;
+    memset(&submission, 0, sizeof(submission));
+    submission.type = DG_SUBMISSION_DRAWING;
+    submission.owner_participant_id = event->participant_id;
+    if (dg_canvas_init(&submission.drawing, room->session.canvas_width, room->session.canvas_height) != TG_OK) {
+        return dg_room_reject(room, event, effects, "failed to allocate drawing");
+    }
+
+    DgDrawRejectReason reason = dg_canvas_apply_operation(&submission.drawing, &operation, NULL);
+    if (reason != DG_DRAW_ACCEPTED) {
+        dg_canvas_destroy(&submission.drawing);
+        return dg_room_reject(room, event, effects, dg_draw_reject_reason_string(reason));
+    }
+
+    TgResult result = dg_game_session_record_submission(&room->session, event->participant_id, &submission);
+    dg_canvas_destroy(&submission.drawing);
+    if (result != TG_OK) {
+        return dg_room_reject(room, event, effects, "drawing submission rejected");
+    }
+
+    dg_room_advance_if_round_complete(room);
+    return dg_room_broadcast(room, event, effects, "drawing submitted", false, NULL);
 }
 
 static TgResult dg_room_draw(
@@ -188,7 +326,10 @@ static TgResult dg_room_draw(
     DgRoomEffectList *effects
 )
 {
-    if (room->phase != DG_ROOM_DRAWING) {
+    if (room->config.mode != DG_ROOM_MODE_GUESS) {
+        return dg_room_reject(room, event, effects, "room is not in guess mode");
+    }
+    if (room->phase != DG_ROOM_GUESS_DRAWING) {
         return dg_room_reject(room, event, effects, "drawing is not active");
     }
     if (event->participant_id != room->drawer_participant_id) {
@@ -198,7 +339,7 @@ static TgResult dg_room_draw(
     DgDrawRejectReason reason = dg_canvas_apply_operation(
         &room->canvas,
         &event->data.draw,
-        room->rules.allowed_glyphs
+        room->config.allowed_glyphs
     );
     if (reason != DG_DRAW_ACCEPTED) {
         return dg_room_reject(room, event, effects, dg_draw_reject_reason_string(reason));
@@ -212,50 +353,53 @@ static TgResult dg_room_guess(
     DgRoomEffectList *effects
 )
 {
+    if (room->config.mode != DG_ROOM_MODE_GUESS) {
+        return dg_room_reject(room, event, effects, "room is not in guess mode");
+    }
     DgRoomParticipant *participant = dg_room_find_participant(room, event->participant_id);
     if (participant == NULL) {
         return dg_room_reject(room, event, effects, "participant not found");
     }
-    if (room->phase != DG_ROOM_DRAWING) {
+    if (room->phase != DG_ROOM_GUESS_DRAWING) {
         return dg_room_reject(room, event, effects, "guessing is not active");
     }
     if (event->participant_id == room->drawer_participant_id) {
         return dg_room_reject(room, event, effects, "drawer cannot guess");
     }
-    if (strcmp(event->data.guess, room->rules.prompt) != 0) {
+    if (strcmp(event->data.guess, room->config.prompt) != 0) {
         return dg_room_reject(room, event, effects, "incorrect guess");
     }
 
     participant->guessed_current_prompt = true;
     participant->view.score += 100u;
-    room->phase = DG_ROOM_ROUND_RESULT;
+    room->phase = DG_ROOM_GUESS_ROUND_RESULT;
     return dg_room_broadcast(room, event, effects, "prompt guessed", false, NULL);
 }
 
 TgResult dg_room_init(
     DgRoom *room,
     uint64_t room_id,
-    const char *room_name,
-    const DgRoomRules *rules
+    const DgRoomConfig *config
 )
 {
-    if (room == NULL || rules == NULL || room_id == 0u ||
-        rules->min_players == 0u || rules->max_players < rules->min_players ||
-        rules->max_players > DG_ROOM_PLAYER_MAX) {
+    if (room == NULL || config == NULL || room_id == 0u ||
+        config->min_players == 0u || config->max_players < config->min_players ||
+        config->max_players > DG_ROOM_PLAYER_MAX) {
         return TG_ERR_INVALID;
     }
 
     memset(room, 0, sizeof(*room));
-    TgResult result = dg_canvas_init(&room->canvas, rules->canvas_width, rules->canvas_height);
-    if (result != TG_OK) {
-        return result;
-    }
-
     room->room_id = room_id;
+    room->config = *config;
     room->phase = DG_ROOM_WAITING;
-    room->rules = *rules;
     room->next_participant_id = 1u;
-    dg_copy_string(room->room_name, sizeof(room->room_name), room_name);
+
+    if (config->mode == DG_ROOM_MODE_GUESS) {
+        TgResult result = dg_canvas_init(&room->canvas, config->canvas_width, config->canvas_height);
+        if (result != TG_OK) {
+            return result;
+        }
+    }
     return TG_OK;
 }
 
@@ -265,6 +409,7 @@ void dg_room_destroy(DgRoom *room)
         return;
     }
     dg_canvas_destroy(&room->canvas);
+    dg_game_session_destroy(&room->session);
     memset(room, 0, sizeof(*room));
 }
 
@@ -282,26 +427,41 @@ TgResult dg_room_apply_event(
     switch (event->type) {
     case DG_ROOM_EVENT_PLAYER_JOIN:
         return dg_room_join(room, event, effects);
-    case DG_ROOM_EVENT_PLAYER_READY:
-        return dg_room_ready(room, event, effects);
     case DG_ROOM_EVENT_START_REQUEST:
         return dg_room_start(room, event, effects);
+    case DG_ROOM_EVENT_SUBMIT_PROMPT:
+        return dg_room_submit_prompt(room, event, effects);
+    case DG_ROOM_EVENT_SUBMIT_DRAWING:
+        return dg_room_submit_drawing(room, event, effects);
     case DG_ROOM_EVENT_DRAW_OPERATION:
         return dg_room_draw(room, event, effects);
     case DG_ROOM_EVENT_GUESS_SUBMITTED:
         return dg_room_guess(room, event, effects);
-    case DG_ROOM_EVENT_PHASE_TIMEOUT:
-        if (room->phase != DG_ROOM_DRAWING) {
+    case DG_ROOM_EVENT_ROUND_TIMEOUT:
+        if (room->config.mode == DG_ROOM_MODE_GUESS) {
+            if (room->phase != DG_ROOM_GUESS_DRAWING) {
+                return dg_room_reject(room, event, effects, "no active round timer");
+            }
+            room->phase = DG_ROOM_GUESS_ROUND_RESULT;
+            return dg_room_broadcast(room, event, effects, "round timed out", false, NULL);
+        }
+        if (!room->has_session ||
+            (room->phase != DG_ROOM_PROMPT_ROUND && room->phase != DG_ROOM_DRAWING_ROUND)) {
             return dg_room_reject(room, event, effects, "no active round timer");
         }
-        room->phase = DG_ROOM_ROUND_RESULT;
+        for (size_t i = 0u; i < room->session.participant_count; ++i) {
+            dg_room_record_blank_submission(room, room->session.participant_ids[i]);
+        }
+        dg_room_advance_if_round_complete(room);
         return dg_room_broadcast(room, event, effects, "round timed out", false, NULL);
-    case DG_ROOM_EVENT_PLAYER_LEAVE: {
+    case DG_ROOM_EVENT_LEAVE: {
         DgRoomParticipant *participant = dg_room_find_participant(room, event->participant_id);
         if (participant == NULL) {
             return dg_room_reject(room, event, effects, "participant not found");
         }
-        participant->view.connected = false;
+        dg_room_disconnection_handling(room, event->participant_id);
+        dg_room_remove_participant(room, event->participant_id);
+
         TgResult result = dg_room_broadcast(room, event, effects, "player left", false, NULL);
         if (result == TG_OK) {
             DgRoomEffect *effect = &effects->items[effects->count - 1u];
@@ -315,23 +475,73 @@ TgResult dg_room_apply_event(
     }
 }
 
+static DgWireSubmissionType dg_room_wire_submission_type(DgSubmissionType type)
+{
+    return (type == DG_SUBMISSION_DRAWING) ? DG_WIRE_SUBMISSION_DRAWING : DG_WIRE_SUBMISSION_PROMPT;
+}
+
 TgResult dg_room_build_snapshot(const DgRoom *room, DgRoomSnapshot *snapshot)
 {
-    if (room == NULL || snapshot == NULL || room->canvas.cells == NULL) {
+    if (room == NULL || snapshot == NULL) {
         return TG_ERR_INVALID;
     }
 
     memset(snapshot, 0, sizeof(*snapshot));
     snapshot->room_id = room->room_id;
+    dg_copy_string(snapshot->room_name, sizeof(snapshot->room_name), room->config.room_name);
+    memcpy(snapshot->code, room->code, sizeof(snapshot->code));
+    snapshot->mode = room->config.mode;
     snapshot->phase = room->phase;
     snapshot->room_seq = room->next_event_seq;
     snapshot->owner_participant_id = room->owner_participant_id;
     snapshot->drawer_participant_id = room->drawer_participant_id;
     snapshot->participant_count = room->participant_count;
-    dg_copy_string(snapshot->room_name, sizeof(snapshot->room_name), room->room_name);
+    if (room->has_session) {
+        snapshot->round = room->session.round;
+        snapshot->total_rounds = room->session.total_rounds;
+    }
 
     for (uint8_t i = 0u; i < room->participant_count; ++i) {
         snapshot->participants[i] = room->participants[i].view;
     }
-    return dg_canvas_clone(&snapshot->canvas, &room->canvas);
+
+    if (room->config.mode == DG_ROOM_MODE_GUESS) {
+        if (room->canvas.cells == NULL) {
+            return TG_ERR_INVALID;
+        }
+        TgResult result = dg_canvas_clone(&snapshot->canvas, &room->canvas);
+        if (result != TG_OK) {
+            return result;
+        }
+    }
+
+    if (room->phase == DG_ROOM_GALLERY && room->has_session) {
+        const DgThread *threads = NULL;
+        size_t thread_count = 0u;
+        if (dg_game_session_gallery(&room->session, &threads, &thread_count) == TG_OK) {
+            snapshot->thread_count = (uint8_t)thread_count;
+            for (size_t t = 0u; t < thread_count; ++t) {
+                DgThreadView *view = &snapshot->threads[t];
+                view->submission_count = (uint8_t)threads[t].submission_count;
+                for (size_t s = 0u; s < threads[t].submission_count; ++s) {
+                    const DgSubmission *submission = &threads[t].submissions[s];
+                    DgSubmissionView *submission_view = &view->submissions[s];
+                    submission_view->type = dg_room_wire_submission_type(submission->type);
+                    submission_view->owner_participant_id = submission->owner_participant_id;
+                    submission_view->is_blank = submission->is_blank;
+                    if (submission->type == DG_SUBMISSION_PROMPT) {
+                        dg_copy_string(
+                            submission_view->prompt_text,
+                            sizeof(submission_view->prompt_text),
+                            submission->prompt_text
+                        );
+                    } else if (submission->drawing.cells != NULL) {
+                        (void)dg_canvas_clone(&submission_view->drawing, &submission->drawing);
+                    }
+                }
+            }
+        }
+    }
+
+    return TG_OK;
 }

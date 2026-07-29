@@ -93,12 +93,11 @@ static TgResult dg_loopback_translate_effects(
         delta->room_id = gateway->room.room_id;
         delta->room_seq = effect->room_seq;
         delta->phase = effect->phase;
+        delta->round = effect->round;
         delta->owner_participant_id = gateway->room.owner_participant_id;
         delta->drawer_participant_id = gateway->room.drawer_participant_id;
         delta->canvas_revision = effect->canvas_revision;
         delta->participant_id = effect->participant_id;
-        delta->has_ready_change = effect->has_ready_change;
-        delta->participant_ready = effect->participant_ready;
         delta->has_connection_change = effect->has_connection_change;
         delta->participant_connected = effect->participant_connected;
         delta->clear_canvas = effect->clear_canvas;
@@ -172,16 +171,18 @@ static TgResult dg_loopback_create_room_impl(void *state, uint64_t request_id, D
         return dg_loopback_reject(gateway, request_id, events, "a room is already active", 0u);
     }
 
-    DgRoomRules rules;
-    memset(&rules, 0, sizeof(rules));
-    rules.canvas_width = 48u;
-    rules.canvas_height = 16u;
-    rules.min_players = 1u;
-    rules.max_players = 8u;
-    snprintf(rules.allowed_glyphs, sizeof(rules.allowed_glyphs), " <>/\\|_-.oO#*@+");
-    snprintf(rules.prompt, sizeof(rules.prompt), "cat");
+    DgRoomConfig config;
+    memset(&config, 0, sizeof(config));
+    snprintf(config.room_name, sizeof(config.room_name), "Architecture Lab");
+    config.min_players = 1u;
+    config.max_players = 8u;
+    config.mode = DG_ROOM_MODE_GUESS;
+    config.canvas_width = 48u;
+    config.canvas_height = 16u;
+    snprintf(config.allowed_glyphs, sizeof(config.allowed_glyphs), " <>/\\|_-.oO#*@+");
+    snprintf(config.prompt, sizeof(config.prompt), "cat");
 
-    TgResult result = dg_room_init(&gateway->room, 1u, "Architecture Lab", &rules);
+    TgResult result = dg_room_init(&gateway->room, 1u, &config);
     if (result != TG_OK) {
         return result;
     }
@@ -201,26 +202,6 @@ static TgResult dg_loopback_create_room_impl(void *state, uint64_t request_id, D
     }
     gateway->self_participant_id = effects.items[0].participant_id;
     return dg_loopback_push_snapshot(gateway, request_id, events);
-}
-
-static TgResult dg_loopback_ready_impl(
-    void *state,
-    uint64_t request_id,
-    bool ready,
-    DgEventQueue *events
-)
-{
-    DgLoopbackGateway *gateway = state;
-    if (!gateway->room_initialized) {
-        return dg_loopback_reject(gateway, request_id, events, "create a room first", 0u);
-    }
-    DgRoomEvent event;
-    memset(&event, 0, sizeof(event));
-    event.type = DG_ROOM_EVENT_PLAYER_READY;
-    event.participant_id = gateway->self_participant_id;
-    event.client_request_id = request_id;
-    event.data.ready = ready;
-    return dg_loopback_apply(gateway, &event, events);
 }
 
 static TgResult dg_loopback_start_impl(void *state, uint64_t request_id, DgEventQueue *events)
@@ -281,7 +262,6 @@ static const DgOnlineGatewayOps DG_LOOPBACK_OPS = {
     .poll = dg_loopback_poll_impl,
     .connect = dg_loopback_connect_impl,
     .create_room = dg_loopback_create_room_impl,
-    .set_ready = dg_loopback_ready_impl,
     .start_room = dg_loopback_start_impl,
     .draw = dg_loopback_draw_impl,
     .guess = dg_loopback_guess_impl

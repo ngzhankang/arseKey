@@ -99,12 +99,11 @@ static void dg_server_effect_to_delta(
     delta->room_id = room->room_id;
     delta->room_seq = effect->room_seq;
     delta->phase = effect->phase;
+    delta->round = effect->round;
     delta->owner_participant_id = room->owner_participant_id;
     delta->drawer_participant_id = room->drawer_participant_id;
     delta->canvas_revision = effect->canvas_revision;
     delta->participant_id = effect->participant_id;
-    delta->has_ready_change = effect->has_ready_change;
-    delta->participant_ready = effect->participant_ready;
     delta->has_connection_change = effect->has_connection_change;
     delta->participant_connected = effect->participant_connected;
     delta->clear_canvas = effect->clear_canvas;
@@ -344,27 +343,6 @@ static bool dg_server_room_id_matches(DgServerConnection *connection, uint64_t r
     return room_id != 0u && connection->room_id == room_id;
 }
 
-static TgResult dg_server_handle_ready(
-    DgServerApp *app,
-    DgServerConnection *connection,
-    const DgProtocolHeader *header,
-    const uint8_t *payload
-)
-{
-    DgReadyRequest request;
-    if (dg_protocol_decode_ready(&request, payload, header->payload_length) != TG_OK ||
-        !dg_server_room_id_matches(connection, request.room_id)) {
-        return dg_server_send_error(connection, header->request_id, DG_PROTOCOL_ERROR_FORBIDDEN,
-                                    0u, "ready request does not match connection room");
-    }
-    DgRoomEvent event;
-    memset(&event, 0, sizeof(event));
-    event.type = DG_ROOM_EVENT_PLAYER_READY;
-    event.client_request_id = header->request_id;
-    event.data.ready = request.ready;
-    return dg_server_submit_room_event(app, connection, &event);
-}
-
 static TgResult dg_server_handle_start(
     DgServerApp *app,
     DgServerConnection *connection,
@@ -445,8 +423,6 @@ static TgResult dg_server_handle_frame(
     switch ((DgMessageType)header->message_type) {
     case DG_MSG_C_CREATE_ROOM:
         return dg_server_handle_create_room(app, connection, header, payload);
-    case DG_MSG_C_PLAYER_READY:
-        return dg_server_handle_ready(app, connection, header, payload);
     case DG_MSG_C_START_GAME:
         return dg_server_handle_start(app, connection, header, payload);
     case DG_MSG_C_DRAW_OPERATION:
@@ -566,7 +542,7 @@ static void dg_server_close_connection(DgServerApp *app, size_t connection_index
     if (room_id != 0u && participant_id != 0u) {
         DgRoomEvent event;
         memset(&event, 0, sizeof(event));
-        event.type = DG_ROOM_EVENT_PLAYER_LEAVE;
+        event.type = DG_ROOM_EVENT_LEAVE;
         event.participant_id = participant_id;
         DgRoomEffectList effects;
         if (dg_room_manager_submit(&app->rooms, room_id, &event, &effects) == TG_OK) {

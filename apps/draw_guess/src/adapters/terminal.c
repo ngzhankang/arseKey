@@ -29,7 +29,6 @@ void dg_terminal_read_input(DgInputFrame *input)
     input->next_brush = dg_tuib_char_clicked('p');
     input->connect = dg_tuib_char_clicked('c');
     input->create_room = dg_tuib_char_clicked('n');
-    input->ready = dg_tuib_char_clicked('r');
     input->start = dg_tuib_char_clicked('t');
     input->guess = dg_tuib_char_clicked('g');
 }
