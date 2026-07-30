@@ -118,6 +118,17 @@ static void dg_page_update(DgPage *page, DgClientApp *app, const DgInputFrame *i
         if (input->create_room) {
             dg_submit_simple(app, DG_COMMAND_ONLINE, DG_COMMAND_ONLINE_CREATE_ROOM);
         }
+        if (input->list_rooms) {
+            dg_submit_simple(app, DG_COMMAND_ONLINE, DG_COMMAND_ONLINE_LIST_ROOMS);
+        }
+        if (app->online.has_room_list && app->online.room_list.entry_count > 0u && input->move_y != 0) {
+            size_t count = app->online.room_list.entry_count;
+            size_t selected = app->online.room_list_selected;
+            app->online.room_list_selected = (size_t)(((int)selected + input->move_y + (int)count) % (int)count);
+        }
+        if (input->join_room) {
+            dg_submit_simple(app, DG_COMMAND_ONLINE, DG_COMMAND_ONLINE_JOIN_ROOM);
+        }
     } else if (page->slot_id == DG_PAGE_ROOM) {
         if (input->move_x != 0 || input->move_y != 0) {
             dg_submit_movement(
@@ -160,7 +171,7 @@ static void dg_render_help(DgSurface *target)
     dg_surface_put_text(target, 5, 9, "1-9        switch persistent page slots", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
     dg_surface_put_text(target, 5, 11, "Arrows/WASD move the active canvas cursor", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
     dg_surface_put_text(target, 5, 13, "Space/Enter draw    P next brush    C clear local", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
-    dg_surface_put_text(target, 5, 15, "Lobby: C connect, N create room", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
+    dg_surface_put_text(target, 5, 15, "Lobby: C connect, N create, L list, W/S select, J join", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
     dg_surface_put_text(target, 5, 17, "Room: T start, G submit demo guess", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
     dg_surface_put_text(target, 5, 19, "Q/Esc       quit", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
 }
@@ -269,12 +280,48 @@ static void dg_render_lobby(const DgClientApp *app, DgSurface *target)
         (unsigned long long)app->online.connection_generation
     );
     dg_render_heading(target, "Online Lobby", subtitle);
-    dg_surface_box(target, (TgRecti){3, 7, 64, 10}, DG_COLOR_MUTED, DG_COLOR_PANEL);
+    dg_surface_box(target, (TgRecti){3, 7, 64, 12}, DG_COLOR_MUTED, DG_COLOR_PANEL);
     dg_surface_put_text(target, 5, 9, "C  connect through transport port", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
     dg_surface_put_text(target, 5, 11, "N  create room (returns initial snapshot)", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
-    dg_surface_put_text(target, 5, 13, "8  open room page without disconnecting", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
+    dg_surface_put_text(target, 5, 13, "L  refresh public room list", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
+    dg_surface_put_text(target, 5, 15, "W/S  select room    J  join selected room", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
+    dg_surface_put_text(target, 5, 17, "8  open room page without disconnecting", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
     if (app->online.has_room) {
-        dg_surface_put_text(target, 5, 15, "Active room: Architecture Lab", DG_COLOR_ACCENT, DG_COLOR_PANEL, DG_STYLE_BOLD);
+        char room_line[96];
+        snprintf(
+            room_line,
+            sizeof(room_line),
+            "Active room: %s (code %s)",
+            app->online.room.room_name,
+            app->online.room.code
+        );
+        dg_surface_put_text(target, 5, 19, room_line, DG_COLOR_ACCENT, DG_COLOR_PANEL, DG_STYLE_BOLD);
+    }
+
+    int list_y = 22;
+    if (!app->online.has_room_list) {
+        dg_surface_put_text(target, 5, list_y, "No room list fetched yet; press L", DG_COLOR_MUTED, DG_COLOR_BG, 0u);
+        return;
+    }
+    if (app->online.room_list.entry_count == 0u) {
+        dg_surface_put_text(target, 5, list_y, "No public rooms are waiting for players", DG_COLOR_MUTED, DG_COLOR_BG, 0u);
+        return;
+    }
+    for (size_t i = 0u; i < app->online.room_list.entry_count && list_y + (int)i < target->height - 1; ++i) {
+        const DgRoomListEntry *entry = &app->online.room_list.entries[i];
+        char line[96];
+        snprintf(
+            line,
+            sizeof(line),
+            "%s %-6s %-24s %u/%u players",
+            i == app->online.room_list_selected ? ">" : " ",
+            entry->code,
+            entry->room_name,
+            (unsigned)entry->participant_count,
+            (unsigned)entry->max_players
+        );
+        uint32_t foreground = i == app->online.room_list_selected ? DG_COLOR_ACCENT : DG_COLOR_TEXT;
+        dg_surface_put_text(target, 5, list_y + (int)i, line, foreground, DG_COLOR_BG, 0u);
     }
 }
 

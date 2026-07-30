@@ -2,8 +2,10 @@
 #define DRAW_GUESS_CLIENT_MESSAGES_H
 
 #include <draw_protocol/model.h>
+#include <draw_protocol/protocol.h>
 
 #define DG_CLIENT_QUEUE_CAPACITY 32u
+#define DG_CLIENT_ROOM_LIST_MAX 16u
 
 typedef enum DgCommandDomain {
     DG_COMMAND_SHELL = 0,
@@ -20,6 +22,8 @@ typedef enum DgCommandType {
     DG_COMMAND_LOCAL_NEXT_BRUSH,
     DG_COMMAND_ONLINE_CONNECT,
     DG_COMMAND_ONLINE_CREATE_ROOM,
+    DG_COMMAND_ONLINE_LIST_ROOMS,
+    DG_COMMAND_ONLINE_JOIN_ROOM,
     DG_COMMAND_ONLINE_START,
     DG_COMMAND_ONLINE_MOVE_CURSOR,
     DG_COMMAND_ONLINE_DRAW,
@@ -38,6 +42,7 @@ typedef struct DgClientCommand {
             int dy;
         } movement;
         char guess[64];
+        char room_code[8];
     } data;
 } DgClientCommand;
 
@@ -53,8 +58,14 @@ typedef enum DgEventType {
     DG_EVENT_ONLINE_DISCONNECTED,
     DG_EVENT_ROOM_SNAPSHOT,
     DG_EVENT_ROOM_DELTA,
+    DG_EVENT_ROOM_LIST,
     DG_EVENT_REQUEST_REJECTED
 } DgEventType;
+
+typedef struct DgRoomListPayload {
+    DgRoomListEntry entries[DG_CLIENT_ROOM_LIST_MAX];
+    size_t entry_count;
+} DgRoomListPayload;
 
 typedef void (*DgPayloadDestroyFn)(void *payload);
 

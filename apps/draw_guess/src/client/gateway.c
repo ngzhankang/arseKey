@@ -29,6 +29,27 @@ TgResult dg_gateway_create_room(DgOnlineGateway gateway, uint64_t request_id, Dg
     return gateway.ops->create_room(gateway.state, request_id, events);
 }
 
+TgResult dg_gateway_list_rooms(DgOnlineGateway gateway, uint64_t request_id, DgEventQueue *events)
+{
+    if (!dg_gateway_valid(gateway) || gateway.ops->list_rooms == NULL) {
+        return TG_ERR_UNSUPPORTED;
+    }
+    return gateway.ops->list_rooms(gateway.state, request_id, events);
+}
+
+TgResult dg_gateway_join_room(
+    DgOnlineGateway gateway,
+    uint64_t request_id,
+    const char *code,
+    DgEventQueue *events
+)
+{
+    if (!dg_gateway_valid(gateway) || gateway.ops->join_room == NULL) {
+        return TG_ERR_UNSUPPORTED;
+    }
+    return gateway.ops->join_room(gateway.state, request_id, code, events);
+}
+
 TgResult dg_gateway_start_room(DgOnlineGateway gateway, uint64_t request_id, DgEventQueue *events)
 {
     if (!dg_gateway_valid(gateway) || gateway.ops->start_room == NULL) {

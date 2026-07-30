@@ -35,6 +35,8 @@ typedef struct DgInputFrame {
     bool next_brush;
     bool connect;
     bool create_room;
+    bool list_rooms;
+    bool join_room;
     bool start;
     bool guess;
 } DgInputFrame;
