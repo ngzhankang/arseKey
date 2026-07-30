@@ -52,8 +52,10 @@ Building (above) produces two binaries:
 - `build/apps/draw_guess/draw_guess` — the TUI client (`draw_guess`, a
   Gartic-Phone-style ASCII drawing game)
 
-Run these on the host, not inside the `arsekey-dev` container — the client is
-a real terminal UI and needs your actual terminal, not the container's shell.
+These need a real terminal (TTY) to run. Since the build output already lands
+on your host filesystem via the volume mount, running them directly there is
+simplest — you don't need to re-enter the `arsekey-dev` container (though
+`docker run -it` would work too, if you'd rather stay containerized).
 
 ### Single player (loopback, no server needed)
 
@@ -88,7 +90,7 @@ shutdown).
 The client is a paged TUI; press `1`–`9` to switch pages (or `q`/`Esc` to
 quit from any page):
 
-| Page | Slot |
+| Page | Name |
 |---|---|
 | 1 | Help |
 | 2 | Documents |
