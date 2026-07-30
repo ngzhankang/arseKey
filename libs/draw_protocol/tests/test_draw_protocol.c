@@ -89,6 +89,61 @@ static void test_requests(void)
     assert(dg_protocol_decode_submit_drawing(&decoded_drawing, encoded, length) == TG_OK);
     assert(decoded_drawing.room_id == 6u);
     assert(decoded_drawing.operation.patches[0].cell.glyph == '#');
+
+    DgJoinRoomRequest join;
+    memset(&join, 0, sizeof(join));
+    strcpy(join.code, "AB12CD");
+    assert(dg_protocol_encode_join_room(encoded, sizeof(encoded), &length, &join) == TG_OK);
+    DgJoinRoomRequest decoded_join;
+    assert(dg_protocol_decode_join_room(&decoded_join, encoded, length) == TG_OK);
+    assert(strcmp(decoded_join.code, join.code) == 0);
+
+    DgRoomListEntry entries[2];
+    memset(entries, 0, sizeof(entries));
+    strcpy(entries[0].code, "AAAAAA");
+    strcpy(entries[0].room_name, "room one");
+    entries[0].participant_count = 2u;
+    entries[0].max_players = 4u;
+    entries[0].mode = DG_ROOM_MODE_RELAY;
+    strcpy(entries[1].code, "BBBBBB");
+    strcpy(entries[1].room_name, "room two");
+    entries[1].participant_count = 1u;
+    entries[1].max_players = 8u;
+    entries[1].mode = DG_ROOM_MODE_GUESS;
+    assert(dg_protocol_encode_room_list(encoded, sizeof(encoded), &length, entries, 2u) == TG_OK);
+    DgRoomListEntry decoded_entries[4];
+    size_t decoded_count = 0u;
+    assert(dg_protocol_decode_room_list(decoded_entries, 4u, &decoded_count, encoded, length) == TG_OK);
+    assert(decoded_count == 2u);
+    assert(strcmp(decoded_entries[0].code, "AAAAAA") == 0);
+    assert(decoded_entries[0].mode == DG_ROOM_MODE_RELAY);
+    assert(strcmp(decoded_entries[1].room_name, "room two") == 0);
+    assert(decoded_entries[1].max_players == 8u);
+
+    DgConfigureRoomRequest configure;
+    memset(&configure, 0, sizeof(configure));
+    configure.room_id = 7u;
+    strcpy(configure.room_name, "renamed room");
+    configure.min_players = 2u;
+    configure.max_players = 6u;
+    configure.is_public = true;
+    assert(dg_protocol_encode_configure_room(encoded, sizeof(encoded), &length, &configure) == TG_OK);
+    DgConfigureRoomRequest decoded_configure;
+    assert(dg_protocol_decode_configure_room(&decoded_configure, encoded, length) == TG_OK);
+    assert(decoded_configure.room_id == 7u);
+    assert(strcmp(decoded_configure.room_name, "renamed room") == 0);
+    assert(decoded_configure.max_players == 6u);
+    assert(decoded_configure.is_public);
+
+    DgKickPlayerRequest kick;
+    memset(&kick, 0, sizeof(kick));
+    kick.room_id = 9u;
+    kick.target_participant_id = 3u;
+    assert(dg_protocol_encode_kick_player(encoded, sizeof(encoded), &length, &kick) == TG_OK);
+    DgKickPlayerRequest decoded_kick;
+    assert(dg_protocol_decode_kick_player(&decoded_kick, encoded, length) == TG_OK);
+    assert(decoded_kick.room_id == 9u);
+    assert(decoded_kick.target_participant_id == 3u);
 }
 
 static void test_snapshot_and_delta(void)
@@ -139,12 +194,14 @@ static void test_snapshot_and_delta(void)
     delta.participant_id = 2u;
     delta.has_connection_change = true;
     delta.participant_connected = false;
+    delta.participant_removed = true;
     strcpy(delta.description, "player disconnected");
     assert(dg_protocol_encode_room_delta(encoded, sizeof(encoded), &length, &delta) == TG_OK);
     DgRoomDelta decoded_delta;
     assert(dg_protocol_decode_room_delta(&decoded_delta, encoded, length) == TG_OK);
     assert(decoded_delta.has_connection_change);
     assert(!decoded_delta.participant_connected);
+    assert(decoded_delta.participant_removed);
 }
 
 static void test_gallery_snapshot(void)

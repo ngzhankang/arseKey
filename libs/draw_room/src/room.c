@@ -44,6 +44,7 @@ static TgResult dg_room_reject(
         return TG_ERR_NOMEM;
     }
     effect->participant_id = event->participant_id;
+    effect->actor_participant_id = event->participant_id;
     effect->request_id = event->client_request_id;
     effect->room_seq = room->next_event_seq;
     effect->phase = room->phase;
@@ -68,6 +69,7 @@ static TgResult dg_room_broadcast(
     }
 
     effect->participant_id = event->participant_id;
+    effect->actor_participant_id = event->participant_id;
     effect->request_id = event->client_request_id;
     effect->room_seq = ++room->next_event_seq;
     effect->phase = room->phase;
@@ -160,6 +162,20 @@ static void dg_room_disconnection_handling(DgRoom *room, uint64_t participant_id
     }
     dg_room_record_blank_submission(room, participant_id);
     dg_room_advance_if_round_complete(room);
+}
+
+static bool dg_room_config_valid(const DgRoomConfig *config)
+{
+    if (config->min_players == 0u || config->max_players < config->min_players ||
+        config->max_players > DG_ROOM_PLAYER_MAX) {
+        return false;
+    }
+    if (config->mode == DG_ROOM_MODE_RELAY &&
+        (config->rule.max_drawing_submit_seconds == 0u || config->rule.max_drawing_submit_seconds > 600u ||
+         config->rule.max_prompt_submit_seconds == 0u || config->rule.max_prompt_submit_seconds > 600u)) {
+        return false;
+    }
+    return true;
 }
 
 static TgResult dg_room_join(
@@ -376,15 +392,103 @@ static TgResult dg_room_guess(
     return dg_room_broadcast(room, event, effects, "prompt guessed", false, NULL);
 }
 
+static TgResult dg_room_configure(
+    DgRoom *room,
+    const DgRoomEvent *event,
+    DgRoomEffectList *effects
+)
+{
+    if (event->participant_id != room->owner_participant_id) {
+        return dg_room_reject(room, event, effects, "only the owner can configure the room");
+    }
+    if (room->phase != DG_ROOM_WAITING) {
+        return dg_room_reject(room, event, effects, "room must be waiting to reconfigure");
+    }
+    const DgRoomConfig *new_config = &event->data.new_config;
+    if (new_config->mode != room->config.mode) {
+        return dg_room_reject(room, event, effects, "cannot change room mode after creation");
+    }
+    if (!dg_room_config_valid(new_config)) {
+        return dg_room_reject(room, event, effects, "invalid configuration");
+    }
+    if (new_config->max_players < room->participant_count) {
+        return dg_room_reject(room, event, effects, "cannot reduce capacity below current players");
+    }
+
+    room->config = *new_config;
+    return dg_room_broadcast(room, event, effects, "room configured", false, NULL);
+}
+
+static TgResult dg_room_kick(
+    DgRoom *room,
+    const DgRoomEvent *event,
+    DgRoomEffectList *effects
+)
+{
+    if (event->participant_id != room->owner_participant_id) {
+        return dg_room_reject(room, event, effects, "only the owner can kick");
+    }
+    uint64_t target_id = event->data.kick_target_id;
+    if (target_id == room->owner_participant_id) {
+        return dg_room_reject(room, event, effects, "the owner cannot kick themselves");
+    }
+    if (dg_room_find_participant(room, target_id) == NULL) {
+        return dg_room_reject(room, event, effects, "target is no longer in the room");
+    }
+
+    dg_room_disconnection_handling(room, target_id);
+    dg_room_remove_participant(room, target_id);
+
+    DgRoomEvent broadcast_event = *event;
+    broadcast_event.participant_id = target_id;
+    TgResult result = dg_room_broadcast(room, &broadcast_event, effects, "player kicked", false, NULL);
+    if (result == TG_OK) {
+        DgRoomEffect *effect = &effects->items[effects->count - 1u];
+        effect->has_connection_change = true;
+        effect->participant_connected = false;
+        effect->removed_player = true;
+        /* participant_id had to become the removed target so the server can
+         * route the target's own notice; restore the real actor here so the
+         * kicker's own connection still gets its request_id echoed back. */
+        effect->actor_participant_id = event->participant_id;
+    }
+    return result;
+}
+
+static TgResult dg_room_end_game(
+    DgRoom *room,
+    const DgRoomEvent *event,
+    DgRoomEffectList *effects
+)
+{
+    if (event->participant_id != room->owner_participant_id) {
+        return dg_room_reject(room, event, effects, "only the owner can end the game");
+    }
+    if (room->phase == DG_ROOM_WAITING) {
+        return dg_room_reject(room, event, effects, "room is already waiting");
+    }
+
+    if (room->has_session) {
+        dg_game_session_destroy(&room->session);
+        room->has_session = false;
+    }
+    if (room->config.mode == DG_ROOM_MODE_GUESS) {
+        room->drawer_participant_id = 0u;
+        for (uint8_t i = 0u; i < room->participant_count; ++i) {
+            room->participants[i].guessed_current_prompt = false;
+        }
+    }
+    room->phase = DG_ROOM_WAITING;
+    return dg_room_broadcast(room, event, effects, "game ended", false, NULL);
+}
+
 TgResult dg_room_init(
     DgRoom *room,
     uint64_t room_id,
     const DgRoomConfig *config
 )
 {
-    if (room == NULL || config == NULL || room_id == 0u ||
-        config->min_players == 0u || config->max_players < config->min_players ||
-        config->max_players > DG_ROOM_PLAYER_MAX) {
+    if (room == NULL || config == NULL || room_id == 0u || !dg_room_config_valid(config)) {
         return TG_ERR_INVALID;
     }
 
@@ -467,9 +571,16 @@ TgResult dg_room_apply_event(
             DgRoomEffect *effect = &effects->items[effects->count - 1u];
             effect->has_connection_change = true;
             effect->participant_connected = false;
+            effect->removed_player = true;
         }
         return result;
     }
+    case DG_ROOM_EVENT_CONFIGURE:
+        return dg_room_configure(room, event, effects);
+    case DG_ROOM_EVENT_KICK_PLAYER:
+        return dg_room_kick(room, event, effects);
+    case DG_ROOM_EVENT_END_GAME:
+        return dg_room_end_game(room, event, effects);
     default:
         return TG_ERR_UNSUPPORTED;
     }

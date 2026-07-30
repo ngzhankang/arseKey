@@ -1,7 +1,12 @@
 #include "server/room_manager.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+/* Excludes 0/O/1/I to avoid ambiguity when a player reads a code aloud or types it in. */
+static const char DG_ROOM_CODE_ALPHABET[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 static bool dg_room_manager_printable_text(const char *text)
 {
@@ -39,6 +44,52 @@ static bool dg_room_manager_request_valid(const DgCreateRoomRequest *request)
     return true;
 }
 
+static bool dg_room_manager_code_taken(const DgRoomManager *manager, const char *code)
+{
+    for (size_t i = 0u; i < DG_SERVER_ROOM_MAX; ++i) {
+        if (manager->rooms[i].active && strcmp(manager->rooms[i].room.code, code) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void dg_room_manager_assign_code(DgRoomManager *manager, DgRoom *room)
+{
+    /* room->code is 8 bytes (dg_room_init already zeroed it); only the first
+     * DG_SERVER_ROOM_CODE_LENGTH + 1 (null terminator included) get written. */
+    size_t alphabet_size = sizeof(DG_ROOM_CODE_ALPHABET) - 1u;
+    do {
+        for (size_t i = 0u; i < DG_SERVER_ROOM_CODE_LENGTH; ++i) {
+            room->code[i] = DG_ROOM_CODE_ALPHABET[(size_t)rand() % alphabet_size];
+        }
+        room->code[DG_SERVER_ROOM_CODE_LENGTH] = '\0';
+    } while (dg_room_manager_code_taken(manager, room->code));
+}
+
+static void dg_room_manager_update_deadline(DgManagedRoom *slot, uint64_t now_ms)
+{
+    DgRoom *room = &slot->room;
+    if (!room->has_session ||
+        (room->phase != DG_ROOM_PROMPT_ROUND && room->phase != DG_ROOM_DRAWING_ROUND)) {
+        slot->has_deadline = false;
+        return;
+    }
+    if (slot->has_deadline && slot->deadline_round == room->session.round) {
+        return;
+    }
+
+    uint32_t seconds = dg_game_session_submission_type_this_round(&room->session) == DG_SUBMISSION_PROMPT
+        ? room->session.rule.max_prompt_submit_seconds
+        : room->session.rule.max_drawing_submit_seconds;
+    if (seconds == 0u) {
+        seconds = 30u;
+    }
+    slot->round_deadline_ms = now_ms + (uint64_t)seconds * 1000u;
+    slot->deadline_round = room->session.round;
+    slot->has_deadline = true;
+}
+
 bool dg_room_manager_close_if_empty(DgRoomManager *manager, uint64_t room_id)
 {
     if (manager == NULL) {
@@ -68,6 +119,7 @@ void dg_room_manager_init(DgRoomManager *manager)
     }
     memset(manager, 0, sizeof(*manager));
     manager->next_room_id = 1u;
+    srand((unsigned)time(NULL) ^ (unsigned)(uintptr_t)manager);
 }
 
 void dg_room_manager_destroy(DgRoomManager *manager)
@@ -107,6 +159,41 @@ const DgRoom *dg_room_manager_find_const(const DgRoomManager *manager, uint64_t 
         }
     }
     return NULL;
+}
+
+DgRoom *dg_room_manager_find_by_code(DgRoomManager *manager, const char *code)
+{
+    if (manager == NULL || code == NULL || code[0] == '\0') {
+        return NULL;
+    }
+    for (size_t i = 0u; i < DG_SERVER_ROOM_MAX; ++i) {
+        if (manager->rooms[i].active && strcmp(manager->rooms[i].room.code, code) == 0) {
+            return &manager->rooms[i].room;
+        }
+    }
+    return NULL;
+}
+
+size_t dg_room_manager_list_public(const DgRoomManager *manager, DgRoomListEntry *out, size_t capacity)
+{
+    if (manager == NULL || out == NULL) {
+        return 0u;
+    }
+    size_t count = 0u;
+    for (size_t i = 0u; i < DG_SERVER_ROOM_MAX && count < capacity; ++i) {
+        const DgManagedRoom *slot = &manager->rooms[i];
+        if (!slot->active || !slot->room.config.is_public || slot->room.phase != DG_ROOM_WAITING) {
+            continue;
+        }
+        DgRoomListEntry *entry = &out[count++];
+        memset(entry, 0, sizeof(*entry));
+        memcpy(entry->code, slot->room.code, sizeof(entry->code));
+        snprintf(entry->room_name, sizeof(entry->room_name), "%s", slot->room.config.room_name);
+        entry->participant_count = slot->room.participant_count;
+        entry->max_players = slot->room.config.max_players;
+        entry->mode = slot->room.config.mode;
+    }
+    return count;
 }
 
 TgResult dg_room_manager_create(
@@ -156,7 +243,13 @@ TgResult dg_room_manager_create(
     if (result != TG_OK) {
         return result;
     }
+    /* Assign the code before marking the slot active: dg_room_manager_code_taken
+     * scans active slots, and this slot's room.code is the buffer being
+     * generated into, so an early "active" flag would make it collide with
+     * itself on every strcmp and spin dg_room_manager_assign_code forever. */
+    dg_room_manager_assign_code(manager, &slot->room);
     slot->active = true;
+    slot->has_deadline = false;
 
     DgRoomEvent join;
     memset(&join, 0, sizeof(join));
@@ -193,17 +286,24 @@ TgResult dg_room_manager_submit(
     DgRoomManager *manager,
     uint64_t room_id,
     const DgRoomEvent *event,
+    uint64_t now_ms,
     DgRoomEffectList *effects
 )
 {
     if (manager == NULL || event == NULL || effects == NULL) {
         return TG_ERR_INVALID;
     }
-    DgRoom *room = dg_room_manager_find(manager, room_id);
-    if (room == NULL) {
+    DgManagedRoom *slot = NULL;
+    for (size_t i = 0u; i < DG_SERVER_ROOM_MAX; ++i) {
+        if (manager->rooms[i].active && manager->rooms[i].room.room_id == room_id) {
+            slot = &manager->rooms[i];
+            break;
+        }
+    }
+    if (slot == NULL) {
         return TG_ERR_NOT_FOUND;
     }
-    TgResult result = dg_room_apply_event(room, event, effects);
+    TgResult result = dg_room_apply_event(&slot->room, event, effects);
     if (result == TG_OK) {
         for (size_t i = 0u; i < effects->count; ++i) {
             if (effects->items[i].type == DG_ROOM_EFFECT_BROADCAST) {
@@ -211,6 +311,43 @@ TgResult dg_room_manager_submit(
                 break;
             }
         }
+        dg_room_manager_update_deadline(slot, now_ms);
     }
     return result;
+}
+
+void dg_room_manager_tick(
+    DgRoomManager *manager,
+    uint64_t now_ms,
+    DgRoomEffectsCallback callback,
+    void *context
+)
+{
+    if (manager == NULL) {
+        return;
+    }
+    for (size_t i = 0u; i < DG_SERVER_ROOM_MAX; ++i) {
+        DgManagedRoom *slot = &manager->rooms[i];
+        if (!slot->active || !slot->has_deadline || now_ms < slot->round_deadline_ms) {
+            continue;
+        }
+
+        DgRoomEvent event;
+        memset(&event, 0, sizeof(event));
+        event.type = DG_ROOM_EVENT_ROUND_TIMEOUT;
+        DgRoomEffectList effects;
+        if (dg_room_apply_event(&slot->room, &event, &effects) != TG_OK) {
+            continue;
+        }
+        for (size_t e = 0u; e < effects.count; ++e) {
+            if (effects.items[e].type == DG_ROOM_EFFECT_BROADCAST) {
+                ++manager->directory_revision;
+                break;
+            }
+        }
+        dg_room_manager_update_deadline(slot, now_ms);
+        if (callback != NULL) {
+            callback(context, &slot->room, &effects);
+        }
+    }
 }
