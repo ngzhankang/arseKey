@@ -66,17 +66,6 @@ static void dg_page_handle_event(DgPage *page, DgClientApp *app, const DgClientE
     page->dirty = true;
 }
 
-static int dg_page_clamp_int(int value, int minimum, int maximum)
-{
-    if (value < minimum) {
-        return minimum;
-    }
-    if (value > maximum) {
-        return maximum;
-    }
-    return value;
-}
-
 static void dg_submit_simple(DgClientApp *app, DgCommandDomain domain, DgCommandType type)
 {
     DgClientCommand command;
@@ -177,7 +166,7 @@ static void dg_page_update(DgPage *page, DgClientApp *app, const DgInputFrame *i
                 minimum = 1u;
             }
             int next = (int)app->online.config_max_players + input->max_players_delta;
-            app->online.config_max_players = (uint32_t)dg_page_clamp_int(next, (int)minimum, DG_ROOM_PLAYER_MAX);
+            app->online.config_max_players = (uint32_t)dg_clamp_int(next, (int)minimum, DG_ROOM_PLAYER_MAX);
         }
         if (input->configure_submit) {
             dg_submit_simple(app, DG_COMMAND_ONLINE, DG_COMMAND_ONLINE_CONFIGURE_ROOM);

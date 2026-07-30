@@ -317,6 +317,16 @@ static bool dg_test_room_waiting(const DgClientApp *app, uint64_t argument)
     return app->online.has_room && app->online.room.phase == DG_ROOM_WAITING;
 }
 
+static bool dg_test_report(bool valid, const char *pass_message, const char *fail_label, const char *status)
+{
+    if (valid) {
+        printf("[PASS] %s\n", pass_message);
+    } else {
+        fprintf(stderr, "TCP integration failed (%s): %s\n", fail_label, status);
+    }
+    return valid;
+}
+
 static bool dg_test_drive_pair_until(
     DgClientApp *waiting,
     DgClientApp *other,
@@ -402,10 +412,8 @@ int dg_tcp_integration_test_run(const char *host, uint16_t port)
         valid = valid && joiner.online.room.room_id == app.online.room.room_id;
         valid = valid && joiner.online.self_participant_id != app.online.self_participant_id;
     }
-    if (valid) {
-        printf("[PASS] TCP list-rooms -> join-room by selection\n");
-    } else if (joiner_ready) {
-        fprintf(stderr, "TCP integration failed (join flow): %s\n", joiner.status);
+    if (joiner_ready) {
+        valid = dg_test_report(valid, "TCP list-rooms -> join-room by selection", "join flow", joiner.status);
     }
 
     if (valid) {
@@ -418,11 +426,7 @@ int dg_tcp_integration_test_run(const char *host, uint16_t port)
         input.kick = true;
         (void)dg_client_app_frame(&app, &input);
         valid = dg_test_drive_pair_until(&joiner, &app, dg_test_lost_room, 0u);
-        if (valid) {
-            printf("[PASS] TCP kick-player removes the target's room membership\n");
-        } else {
-            fprintf(stderr, "TCP integration failed (kick flow): host=%s joiner=%s\n", app.status, joiner.status);
-        }
+        valid = dg_test_report(valid, "TCP kick-player removes the target's room membership", "kick flow", app.status);
     }
     if (joiner_ready) {
         dg_client_app_destroy(&joiner);
@@ -438,11 +442,7 @@ int dg_tcp_integration_test_run(const char *host, uint16_t port)
         (void)dg_client_app_frame(&app, &input);
         valid = dg_test_drive_until(&app, dg_test_room_waiting, 0u);
         valid = valid && strstr(app.status, "reject") == NULL;
-        if (valid) {
-            printf("[PASS] TCP configure-room accepted by the server\n");
-        } else {
-            fprintf(stderr, "TCP integration failed (configure flow): %s\n", app.status);
-        }
+        valid = dg_test_report(valid, "TCP configure-room accepted by the server", "configure flow", app.status);
     }
 
     if (valid) {
@@ -462,11 +462,7 @@ int dg_tcp_integration_test_run(const char *host, uint16_t port)
         input.draw = true;
         (void)dg_client_app_frame(&app, &input);
         valid = dg_test_drive_until(&app, dg_test_canvas_revision_reached, expected_revision);
-        if (valid) {
-            printf("[PASS] TCP hello -> create -> start -> draw\n");
-        } else {
-            fprintf(stderr, "TCP integration failed (draw flow): %s\n", app.status);
-        }
+        valid = dg_test_report(valid, "TCP hello -> create -> start -> draw", "draw flow", app.status);
     }
     if (valid) {
         memset(&input, 0, sizeof(input));
@@ -474,11 +470,7 @@ int dg_tcp_integration_test_run(const char *host, uint16_t port)
         input.end_game = true;
         (void)dg_client_app_frame(&app, &input);
         valid = dg_test_drive_until(&app, dg_test_room_waiting, 0u);
-        if (valid) {
-            printf("[PASS] TCP end-game returns the room to waiting\n");
-        } else {
-            fprintf(stderr, "TCP integration failed (end-game flow): %s\n", app.status);
-        }
+        valid = dg_test_report(valid, "TCP end-game returns the room to waiting", "end-game flow", app.status);
     }
     if (valid) {
         memset(&input, 0, sizeof(input));
@@ -486,11 +478,7 @@ int dg_tcp_integration_test_run(const char *host, uint16_t port)
         input.leave_room = true;
         (void)dg_client_app_frame(&app, &input);
         valid = dg_test_drive_until(&app, dg_test_lost_room, 0u);
-        if (valid) {
-            printf("[PASS] TCP leave-room clears local room membership\n");
-        } else {
-            fprintf(stderr, "TCP integration failed (leave flow): %s\n", app.status);
-        }
+        valid = dg_test_report(valid, "TCP leave-room clears local room membership", "leave flow", app.status);
     }
 
     dg_client_app_destroy(&app);

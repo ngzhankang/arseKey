@@ -538,9 +538,10 @@ static TgResult dg_tcp_kick_player_impl(
         : result;
 }
 
-static TgResult dg_tcp_leave_room_impl(void *state, uint64_t request_id, DgEventQueue *events)
+static TgResult dg_tcp_send_room_command(
+    DgTcpGateway *gateway, uint64_t request_id, DgEventQueue *events, DgMessageType message_type
+)
 {
-    DgTcpGateway *gateway = state;
     TgResult result = dg_tcp_require_ready(gateway, request_id, events);
     if (result != TG_OK || gateway->phase != DG_TCP_READY) return result;
     DgRoomCommandRequest request = {gateway->room_id};
@@ -548,22 +549,18 @@ static TgResult dg_tcp_leave_room_impl(void *state, uint64_t request_id, DgEvent
     size_t payload_length = 0u;
     result = dg_protocol_encode_room_command(payload, sizeof(payload), &payload_length, &request);
     return result == TG_OK
-        ? dg_tcp_queue_frame(gateway, DG_MSG_C_LEAVE_ROOM, request_id, payload, payload_length)
+        ? dg_tcp_queue_frame(gateway, message_type, request_id, payload, payload_length)
         : result;
+}
+
+static TgResult dg_tcp_leave_room_impl(void *state, uint64_t request_id, DgEventQueue *events)
+{
+    return dg_tcp_send_room_command(state, request_id, events, DG_MSG_C_LEAVE_ROOM);
 }
 
 static TgResult dg_tcp_end_game_impl(void *state, uint64_t request_id, DgEventQueue *events)
 {
-    DgTcpGateway *gateway = state;
-    TgResult result = dg_tcp_require_ready(gateway, request_id, events);
-    if (result != TG_OK || gateway->phase != DG_TCP_READY) return result;
-    DgRoomCommandRequest request = {gateway->room_id};
-    uint8_t payload[16];
-    size_t payload_length = 0u;
-    result = dg_protocol_encode_room_command(payload, sizeof(payload), &payload_length, &request);
-    return result == TG_OK
-        ? dg_tcp_queue_frame(gateway, DG_MSG_C_END_GAME, request_id, payload, payload_length)
-        : result;
+    return dg_tcp_send_room_command(state, request_id, events, DG_MSG_C_END_GAME);
 }
 
 static TgResult dg_tcp_start_impl(void *state, uint64_t request_id, DgEventQueue *events)

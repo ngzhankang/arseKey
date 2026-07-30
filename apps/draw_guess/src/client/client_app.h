@@ -78,6 +78,7 @@ TgResult dg_client_app_reduce_event(DgClientApp *app, const DgClientEvent *event
 
 const DgSurface *dg_client_app_surface(const DgClientApp *app);
 
+int dg_clamp_int(int value, int minimum, int maximum);
 size_t dg_client_kickable_count(const DgClientApp *app);
 const DgParticipantView *dg_client_kickable_at(const DgClientApp *app, size_t index);
 

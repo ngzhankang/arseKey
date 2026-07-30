@@ -15,7 +15,7 @@ static void dg_client_status(DgClientApp *app, const char *message)
     snprintf(app->status, sizeof(app->status), "%s", message != NULL ? message : "");
 }
 
-static int dg_clamp_int(int value, int minimum, int maximum)
+int dg_clamp_int(int value, int minimum, int maximum)
 {
     if (value < minimum) {
         return minimum;
