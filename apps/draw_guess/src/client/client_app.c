@@ -175,6 +175,10 @@ TgResult dg_client_app_reduce_event(DgClientApp *app, const DgClientEvent *event
         result = dg_client_replace_snapshot(app, event->payload);
     } else if (event->type == DG_EVENT_ROOM_DELTA) {
         result = dg_client_apply_delta(app, event->payload);
+    } else if (event->type == DG_EVENT_ROOM_LIST) {
+        app->online.room_list = *(const DgRoomListPayload *)event->payload;
+        app->online.has_room_list = true;
+        app->online.room_list_selected = 0u;
     } else if (event->type == DG_EVENT_REQUEST_REJECTED && event->authoritative_revision != 0u &&
                app->online.has_room &&
                event->authoritative_revision != app->online.room.canvas.revision) {
@@ -202,6 +206,16 @@ static TgResult dg_client_dispatch_online(DgClientApp *app, const DgClientComman
         return dg_gateway_connect(app->gateway, command->request_id, &app->events);
     case DG_COMMAND_ONLINE_CREATE_ROOM:
         return dg_gateway_create_room(app->gateway, command->request_id, &app->events);
+    case DG_COMMAND_ONLINE_LIST_ROOMS:
+        return dg_gateway_list_rooms(app->gateway, command->request_id, &app->events);
+    case DG_COMMAND_ONLINE_JOIN_ROOM: {
+        if (!app->online.has_room_list ||
+            app->online.room_list_selected >= app->online.room_list.entry_count) {
+            return TG_ERR_NOT_FOUND;
+        }
+        const char *code = app->online.room_list.entries[app->online.room_list_selected].code;
+        return dg_gateway_join_room(app->gateway, command->request_id, code, &app->events);
+    }
     case DG_COMMAND_ONLINE_START:
         return dg_gateway_start_room(app->gateway, command->request_id, &app->events);
     case DG_COMMAND_ONLINE_MOVE_CURSOR:

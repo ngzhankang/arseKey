@@ -31,6 +31,9 @@ typedef struct DgOnlineContext {
     uint8_t brush_index;
     char brushes[16];
     uint64_t next_operation_id;
+    bool has_room_list;
+    DgRoomListPayload room_list;
+    size_t room_list_selected;
 } DgOnlineContext;
 
 typedef struct DgGraphicsContext {

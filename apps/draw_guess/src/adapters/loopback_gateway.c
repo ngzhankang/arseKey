@@ -176,6 +176,7 @@ static TgResult dg_loopback_create_room_impl(void *state, uint64_t request_id, D
     snprintf(config.room_name, sizeof(config.room_name), "Architecture Lab");
     config.min_players = 1u;
     config.max_players = 8u;
+    config.is_public = true;
     config.mode = DG_ROOM_MODE_GUESS;
     config.canvas_width = 48u;
     config.canvas_height = 16u;

@@ -299,6 +299,33 @@ static bool dg_test_canvas_revision_reached(const DgClientApp *app, uint64_t rev
     return app->online.has_room && app->online.room.canvas.revision >= revision;
 }
 
+static bool dg_test_has_public_room(const DgClientApp *app, uint64_t argument)
+{
+    (void)argument;
+    return app->online.has_room_list && app->online.room_list.entry_count > 0u;
+}
+
+static bool dg_test_drive_pair_until(
+    DgClientApp *waiting,
+    DgClientApp *other,
+    bool (*predicate)(const DgClientApp *app, uint64_t argument),
+    uint64_t argument
+)
+{
+    for (int attempt = 0; attempt < 400; ++attempt) {
+        if (predicate(waiting, argument)) {
+            return true;
+        }
+        DgInputFrame input;
+        memset(&input, 0, sizeof(input));
+        input.requested_page = -1;
+        (void)dg_client_app_frame(waiting, &input);
+        (void)dg_client_app_frame(other, &input);
+        dg_test_wait_briefly();
+    }
+    return predicate(waiting, argument);
+}
+
 int dg_tcp_integration_test_run(const char *host, uint16_t port)
 {
     DgTcpGateway tcp;
@@ -329,6 +356,50 @@ int dg_tcp_integration_test_run(const char *host, uint16_t port)
         (void)dg_client_app_frame(&app, &input);
         valid = dg_test_drive_until(&app, dg_test_has_room, 0u);
     }
+    DgTcpGateway joiner_tcp;
+    DgClientApp joiner;
+    bool joiner_ready = false;
+    if (valid) {
+        result = dg_tcp_gateway_init(&joiner_tcp, host, port);
+        if (result == TG_OK) {
+            result = dg_client_app_init(&joiner, 80u, 24u, dg_tcp_gateway_port(&joiner_tcp));
+        }
+        valid = result == TG_OK;
+        if (valid) {
+            joiner_ready = true;
+            memset(&input, 0, sizeof(input));
+            input.requested_page = DG_PAGE_LOBBY;
+            input.connect = true;
+            (void)dg_client_app_frame(&joiner, &input);
+            valid = dg_test_drive_pair_until(&joiner, &app, dg_test_is_connected, 0u);
+        }
+    }
+    if (valid) {
+        memset(&input, 0, sizeof(input));
+        input.requested_page = -1;
+        input.list_rooms = true;
+        (void)dg_client_app_frame(&joiner, &input);
+        valid = dg_test_drive_pair_until(&joiner, &app, dg_test_has_public_room, 0u);
+    }
+    if (valid) {
+        memset(&input, 0, sizeof(input));
+        input.requested_page = -1;
+        input.join_room = true;
+        (void)dg_client_app_frame(&joiner, &input);
+        valid = dg_test_drive_pair_until(&joiner, &app, dg_test_has_room, 0u);
+        valid = valid && joiner.online.room.room_id == app.online.room.room_id;
+        valid = valid && joiner.online.self_participant_id != app.online.self_participant_id;
+    }
+    if (valid) {
+        printf("[PASS] TCP list-rooms -> join-room by selection\n");
+    } else if (joiner_ready) {
+        fprintf(stderr, "TCP integration failed (join flow): %s\n", joiner.status);
+    }
+    if (joiner_ready) {
+        dg_client_app_destroy(&joiner);
+        dg_tcp_gateway_destroy(&joiner_tcp);
+    }
+
     if (valid) {
         memset(&input, 0, sizeof(input));
         input.requested_page = DG_PAGE_ROOM;
