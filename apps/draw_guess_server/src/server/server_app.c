@@ -145,9 +145,12 @@ static TgResult dg_server_broadcast_effect(
             /* Fires for both a voluntary leave and a kick (room.c cannot tell
              * the server which one from here), so the message stays neutral
              * rather than implying the departure was someone else's doing. */
+            uint64_t removed_request_id = target->participant_id == effect->actor_participant_id
+                ? effect->request_id
+                : 0u;
             (void)dg_server_send_error(
                 target,
-                effect->request_id,
+                removed_request_id,
                 DG_PROTOCOL_ERROR_NOT_FOUND,
                 0u,
                 "no longer a member of this room"
