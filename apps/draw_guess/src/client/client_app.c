@@ -15,7 +15,7 @@ static void dg_client_status(DgClientApp *app, const char *message)
     snprintf(app->status, sizeof(app->status), "%s", message != NULL ? message : "");
 }
 
-static int dg_clamp_int(int value, int minimum, int maximum)
+int dg_clamp_int(int value, int minimum, int maximum)
 {
     if (value < minimum) {
         return minimum;
@@ -35,6 +35,39 @@ static DgParticipantView *dg_client_find_participant(
         if (room->participants[i].participant_id == participant_id) {
             return &room->participants[i];
         }
+    }
+    return NULL;
+}
+
+size_t dg_client_kickable_count(const DgClientApp *app)
+{
+    if (!app->online.has_room) {
+        return 0u;
+    }
+    size_t count = 0u;
+    for (uint8_t i = 0u; i < app->online.room.participant_count; ++i) {
+        if (app->online.room.participants[i].participant_id != app->online.self_participant_id) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+const DgParticipantView *dg_client_kickable_at(const DgClientApp *app, size_t index)
+{
+    if (!app->online.has_room) {
+        return NULL;
+    }
+    size_t seen = 0u;
+    for (uint8_t i = 0u; i < app->online.room.participant_count; ++i) {
+        const DgParticipantView *participant = &app->online.room.participants[i];
+        if (participant->participant_id == app->online.self_participant_id) {
+            continue;
+        }
+        if (seen == index) {
+            return participant;
+        }
+        ++seen;
     }
     return NULL;
 }
@@ -150,6 +183,22 @@ static TgResult dg_client_apply_delta(DgClientApp *app, const DgRoomDelta *delta
         );
         if (participant != NULL) {
             participant->connected = delta->participant_connected;
+        } else if (delta->participant_connected && !delta->participant_removed &&
+                   app->online.room.participant_count < DG_ROOM_PLAYER_MAX) {
+            /* a peer's client can't be told about a new join any other way:
+             * there's no resync request in this protocol, so the broadcast
+             * itself has to carry enough to grow the local roster. */
+            DgParticipantView *new_participant =
+                &app->online.room.participants[app->online.room.participant_count++];
+            memset(new_participant, 0, sizeof(*new_participant));
+            new_participant->participant_id = delta->participant_id;
+            new_participant->connected = true;
+            snprintf(
+                new_participant->display_name,
+                sizeof(new_participant->display_name),
+                "%s",
+                delta->participant_display_name
+            );
         }
     }
     return TG_OK;
@@ -179,6 +228,19 @@ TgResult dg_client_app_reduce_event(DgClientApp *app, const DgClientEvent *event
         app->online.room_list = *(const DgRoomListPayload *)event->payload;
         app->online.has_room_list = true;
         app->online.room_list_selected = 0u;
+    } else if (event->type == DG_EVENT_REQUEST_REJECTED &&
+               event->error_code == DG_PROTOCOL_ERROR_NOT_FOUND && app->online.has_room) {
+        /* the server tears down connection->room_id the moment it stops
+         * routing this connection to a room (voluntary leave, kick, or the
+         * room vanishing under us), so this is the only signal we get that
+         * we're no longer a member; treat it uniformly rather than trying
+         * to distinguish leave from kick from a stale room. */
+        dg_room_snapshot_destroy(&app->online.room);
+        memset(&app->online.room, 0, sizeof(app->online.room));
+        app->online.has_room = false;
+        app->online.needs_snapshot = false;
+        app->online.self_participant_id = 0u;
+        app->online.kick_target_index = 0u;
     } else if (event->type == DG_EVENT_REQUEST_REJECTED && event->authoritative_revision != 0u &&
                app->online.has_room &&
                event->authoritative_revision != app->online.room.canvas.revision) {
@@ -218,6 +280,47 @@ static TgResult dg_client_dispatch_online(DgClientApp *app, const DgClientComman
     }
     case DG_COMMAND_ONLINE_START:
         return dg_gateway_start_room(app->gateway, command->request_id, &app->events);
+    case DG_COMMAND_ONLINE_CONFIGURE_ROOM: {
+        if (!app->online.has_room) {
+            return TG_ERR_NOT_FOUND;
+        }
+        /* the client only ever creates guess-mode rooms with these fixed
+         * canvas/prompt settings (see tcp_create_room_impl), and the wire
+         * snapshot doesn't carry them back, so reconfiguring reuses those
+         * same known-good values rather than round-tripping opaque state. */
+        DgConfigureRoomRequest request;
+        memset(&request, 0, sizeof(request));
+        snprintf(request.room_name, sizeof(request.room_name), "%s", app->online.room.room_name);
+        request.min_players = 1u;
+        request.max_players = app->online.config_max_players;
+        request.is_public = app->online.config_is_public;
+        request.canvas_width = 48u;
+        request.canvas_height = 16u;
+        snprintf(request.allowed_glyphs, sizeof(request.allowed_glyphs), " <>/\\|_-.oO#*@+");
+        snprintf(request.prompt, sizeof(request.prompt), "cat");
+        return dg_gateway_configure_room(app->gateway, command->request_id, &request, &app->events);
+    }
+    case DG_COMMAND_ONLINE_KICK_PLAYER: {
+        if (!app->online.has_room || command->data.target_participant_id == 0u) {
+            return TG_ERR_NOT_FOUND;
+        }
+        return dg_gateway_kick_player(
+            app->gateway,
+            command->request_id,
+            command->data.target_participant_id,
+            &app->events
+        );
+    }
+    case DG_COMMAND_ONLINE_LEAVE_ROOM:
+        if (!app->online.has_room) {
+            return TG_ERR_NOT_FOUND;
+        }
+        return dg_gateway_leave_room(app->gateway, command->request_id, &app->events);
+    case DG_COMMAND_ONLINE_END_GAME:
+        if (!app->online.has_room) {
+            return TG_ERR_NOT_FOUND;
+        }
+        return dg_gateway_end_game(app->gateway, command->request_id, &app->events);
     case DG_COMMAND_ONLINE_MOVE_CURSOR:
         if (!app->online.has_room) {
             return TG_ERR_NOT_FOUND;
@@ -472,6 +575,8 @@ TgResult dg_client_app_init(
     app->next_page_instance_id = 1u;
     app->next_request_id = 1u;
     app->online.next_operation_id = 1u;
+    app->online.config_is_public = true;
+    app->online.config_max_players = 8u;
     snprintf(app->offline.brushes, sizeof(app->offline.brushes), "#@*o+./\\");
     snprintf(app->online.brushes, sizeof(app->online.brushes), "#@*o+./\\");
 

@@ -28,7 +28,11 @@ typedef enum DgCommandType {
     DG_COMMAND_ONLINE_MOVE_CURSOR,
     DG_COMMAND_ONLINE_DRAW,
     DG_COMMAND_ONLINE_NEXT_BRUSH,
-    DG_COMMAND_ONLINE_GUESS
+    DG_COMMAND_ONLINE_GUESS,
+    DG_COMMAND_ONLINE_CONFIGURE_ROOM,
+    DG_COMMAND_ONLINE_KICK_PLAYER,
+    DG_COMMAND_ONLINE_LEAVE_ROOM,
+    DG_COMMAND_ONLINE_END_GAME
 } DgCommandType;
 
 typedef struct DgClientCommand {
@@ -43,6 +47,7 @@ typedef struct DgClientCommand {
         } movement;
         char guess[64];
         char room_code[8];
+        uint64_t target_participant_id;
     } data;
 } DgClientCommand;
 
@@ -75,6 +80,7 @@ typedef struct DgClientEvent {
     uint64_t request_id;
     uint64_t generation;
     uint64_t authoritative_revision;
+    DgProtocolErrorCode error_code;
     void *payload;
     DgPayloadDestroyFn destroy_payload;
     char message[96];

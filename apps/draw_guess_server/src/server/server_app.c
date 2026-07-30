@@ -115,6 +115,14 @@ static void dg_server_effect_to_delta(
     delta->has_connection_change = effect->has_connection_change;
     delta->participant_connected = effect->participant_connected;
     delta->participant_removed = effect->removed_player;
+    if (effect->has_connection_change && effect->participant_connected && !effect->removed_player) {
+        snprintf(
+            delta->participant_display_name,
+            sizeof(delta->participant_display_name),
+            "%s",
+            effect->participant_display_name
+        );
+    }
     delta->clear_canvas = effect->clear_canvas;
     delta->has_draw = effect->has_draw;
     delta->draw = effect->draw;

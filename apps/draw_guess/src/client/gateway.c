@@ -58,6 +58,48 @@ TgResult dg_gateway_start_room(DgOnlineGateway gateway, uint64_t request_id, DgE
     return gateway.ops->start_room(gateway.state, request_id, events);
 }
 
+TgResult dg_gateway_configure_room(
+    DgOnlineGateway gateway,
+    uint64_t request_id,
+    const DgConfigureRoomRequest *config,
+    DgEventQueue *events
+)
+{
+    if (!dg_gateway_valid(gateway) || gateway.ops->configure_room == NULL) {
+        return TG_ERR_UNSUPPORTED;
+    }
+    return gateway.ops->configure_room(gateway.state, request_id, config, events);
+}
+
+TgResult dg_gateway_kick_player(
+    DgOnlineGateway gateway,
+    uint64_t request_id,
+    uint64_t target_participant_id,
+    DgEventQueue *events
+)
+{
+    if (!dg_gateway_valid(gateway) || gateway.ops->kick_player == NULL) {
+        return TG_ERR_UNSUPPORTED;
+    }
+    return gateway.ops->kick_player(gateway.state, request_id, target_participant_id, events);
+}
+
+TgResult dg_gateway_leave_room(DgOnlineGateway gateway, uint64_t request_id, DgEventQueue *events)
+{
+    if (!dg_gateway_valid(gateway) || gateway.ops->leave_room == NULL) {
+        return TG_ERR_UNSUPPORTED;
+    }
+    return gateway.ops->leave_room(gateway.state, request_id, events);
+}
+
+TgResult dg_gateway_end_game(DgOnlineGateway gateway, uint64_t request_id, DgEventQueue *events)
+{
+    if (!dg_gateway_valid(gateway) || gateway.ops->end_game == NULL) {
+        return TG_ERR_UNSUPPORTED;
+    }
+    return gateway.ops->end_game(gateway.state, request_id, events);
+}
+
 TgResult dg_gateway_draw(
     DgOnlineGateway gateway,
     uint64_t request_id,

@@ -208,7 +208,18 @@ static TgResult dg_room_join(
 
     DgRoomEvent assigned = *event;
     assigned.participant_id = participant->view.participant_id;
-    return dg_room_broadcast(room, &assigned, effects, "player joined", false, NULL);
+    TgResult result = dg_room_broadcast(room, &assigned, effects, "player joined", false, NULL);
+    if (result == TG_OK) {
+        DgRoomEffect *effect = &effects->items[effects->count - 1u];
+        effect->has_connection_change = true;
+        effect->participant_connected = true;
+        dg_copy_string(
+            effect->participant_display_name,
+            sizeof(effect->participant_display_name),
+            participant->view.display_name
+        );
+    }
+    return result;
 }
 
 static TgResult dg_room_start(

@@ -269,6 +269,7 @@ static TgResult dg_tcp_handle_frame(
         event.request_id = header->request_id;
         event.generation = gateway->generation;
         event.authoritative_revision = error.authoritative_revision;
+        event.error_code = error.code;
         snprintf(event.message, sizeof(event.message), "%s", error.message);
         return dg_tcp_push_event(events, &event);
     }
@@ -503,6 +504,65 @@ static TgResult dg_tcp_join_room_impl(
         : result;
 }
 
+static TgResult dg_tcp_configure_room_impl(
+    void *state, uint64_t request_id, const DgConfigureRoomRequest *config, DgEventQueue *events
+)
+{
+    DgTcpGateway *gateway = state;
+    TgResult result = dg_tcp_require_ready(gateway, request_id, events);
+    if (result != TG_OK || gateway->phase != DG_TCP_READY) return result;
+    if (config == NULL) return TG_ERR_INVALID;
+    DgConfigureRoomRequest request = *config;
+    request.room_id = gateway->room_id;
+    uint8_t payload[512];
+    size_t payload_length = 0u;
+    result = dg_protocol_encode_configure_room(payload, sizeof(payload), &payload_length, &request);
+    return result == TG_OK
+        ? dg_tcp_queue_frame(gateway, DG_MSG_C_CONFIGURE_ROOM, request_id, payload, payload_length)
+        : result;
+}
+
+static TgResult dg_tcp_kick_player_impl(
+    void *state, uint64_t request_id, uint64_t target_participant_id, DgEventQueue *events
+)
+{
+    DgTcpGateway *gateway = state;
+    TgResult result = dg_tcp_require_ready(gateway, request_id, events);
+    if (result != TG_OK || gateway->phase != DG_TCP_READY) return result;
+    DgKickPlayerRequest request = {gateway->room_id, target_participant_id};
+    uint8_t payload[32];
+    size_t payload_length = 0u;
+    result = dg_protocol_encode_kick_player(payload, sizeof(payload), &payload_length, &request);
+    return result == TG_OK
+        ? dg_tcp_queue_frame(gateway, DG_MSG_C_KICK_PLAYER, request_id, payload, payload_length)
+        : result;
+}
+
+static TgResult dg_tcp_send_room_command(
+    DgTcpGateway *gateway, uint64_t request_id, DgEventQueue *events, DgMessageType message_type
+)
+{
+    TgResult result = dg_tcp_require_ready(gateway, request_id, events);
+    if (result != TG_OK || gateway->phase != DG_TCP_READY) return result;
+    DgRoomCommandRequest request = {gateway->room_id};
+    uint8_t payload[16];
+    size_t payload_length = 0u;
+    result = dg_protocol_encode_room_command(payload, sizeof(payload), &payload_length, &request);
+    return result == TG_OK
+        ? dg_tcp_queue_frame(gateway, message_type, request_id, payload, payload_length)
+        : result;
+}
+
+static TgResult dg_tcp_leave_room_impl(void *state, uint64_t request_id, DgEventQueue *events)
+{
+    return dg_tcp_send_room_command(state, request_id, events, DG_MSG_C_LEAVE_ROOM);
+}
+
+static TgResult dg_tcp_end_game_impl(void *state, uint64_t request_id, DgEventQueue *events)
+{
+    return dg_tcp_send_room_command(state, request_id, events, DG_MSG_C_END_GAME);
+}
+
 static TgResult dg_tcp_start_impl(void *state, uint64_t request_id, DgEventQueue *events)
 {
     DgTcpGateway *gateway = state;
@@ -566,6 +626,10 @@ static const DgOnlineGatewayOps DG_TCP_OPS = {
     .list_rooms = dg_tcp_list_rooms_impl,
     .join_room = dg_tcp_join_room_impl,
     .start_room = dg_tcp_start_impl,
+    .configure_room = dg_tcp_configure_room_impl,
+    .kick_player = dg_tcp_kick_player_impl,
+    .leave_room = dg_tcp_leave_room_impl,
+    .end_game = dg_tcp_end_game_impl,
     .draw = dg_tcp_draw_impl,
     .guess = dg_tcp_guess_impl
 };
