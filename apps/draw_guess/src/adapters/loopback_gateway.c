@@ -98,6 +98,12 @@ static TgResult dg_loopback_translate_effects(
         delta->drawer_participant_id = gateway->room.drawer_participant_id;
         delta->canvas_revision = effect->canvas_revision;
         delta->participant_id = effect->participant_id;
+        snprintf(
+            delta->participant_display_name,
+            sizeof(delta->participant_display_name),
+            "%s",
+            effect->participant_display_name
+        );
         delta->has_connection_change = effect->has_connection_change;
         delta->participant_connected = effect->participant_connected;
         delta->clear_canvas = effect->clear_canvas;

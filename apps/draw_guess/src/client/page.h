@@ -39,6 +39,13 @@ typedef struct DgInputFrame {
     bool join_room;
     bool start;
     bool guess;
+    bool toggle_visibility;
+    int max_players_delta;
+    bool configure_submit;
+    int kick_cycle;
+    bool kick;
+    bool leave_room;
+    bool end_game;
 } DgInputFrame;
 
 typedef struct DgPage DgPage;

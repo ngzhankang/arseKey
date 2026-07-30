@@ -85,6 +85,7 @@ typedef struct DgRoomDelta {
     bool has_connection_change;
     bool participant_connected;
     bool participant_removed;
+    char participant_display_name[32];
     bool clear_canvas;
     bool has_draw;
     DgDrawOperation draw;

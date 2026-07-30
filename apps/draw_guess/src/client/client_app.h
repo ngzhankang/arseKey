@@ -34,6 +34,9 @@ typedef struct DgOnlineContext {
     bool has_room_list;
     DgRoomListPayload room_list;
     size_t room_list_selected;
+    bool config_is_public;
+    uint32_t config_max_players;
+    size_t kick_target_index;
 } DgOnlineContext;
 
 typedef struct DgGraphicsContext {
@@ -74,5 +77,8 @@ TgResult dg_client_app_frame(DgClientApp *app, const DgInputFrame *input);
 TgResult dg_client_app_reduce_event(DgClientApp *app, const DgClientEvent *event);
 
 const DgSurface *dg_client_app_surface(const DgClientApp *app);
+
+size_t dg_client_kickable_count(const DgClientApp *app);
+const DgParticipantView *dg_client_kickable_at(const DgClientApp *app, size_t index);
 
 #endif

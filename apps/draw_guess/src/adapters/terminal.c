@@ -33,6 +33,13 @@ void dg_terminal_read_input(DgInputFrame *input)
     input->join_room = dg_tuib_char_clicked('j');
     input->start = dg_tuib_char_clicked('t');
     input->guess = dg_tuib_char_clicked('g');
+    input->toggle_visibility = dg_tuib_char_clicked('v');
+    input->max_players_delta = dg_tuib_char_clicked('=') - dg_tuib_char_clicked('-');
+    input->configure_submit = dg_tuib_char_clicked('f');
+    input->kick_cycle = dg_tuib_char_clicked('.') - dg_tuib_char_clicked(',');
+    input->kick = dg_tuib_char_clicked('k');
+    input->leave_room = dg_tuib_char_clicked('x');
+    input->end_game = dg_tuib_char_clicked('e');
 }
 
 TgResult dg_terminal_present(const DgSurface *surface)

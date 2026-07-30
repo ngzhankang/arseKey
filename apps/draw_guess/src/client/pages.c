@@ -66,6 +66,17 @@ static void dg_page_handle_event(DgPage *page, DgClientApp *app, const DgClientE
     page->dirty = true;
 }
 
+static int dg_page_clamp_int(int value, int minimum, int maximum)
+{
+    if (value < minimum) {
+        return minimum;
+    }
+    if (value > maximum) {
+        return maximum;
+    }
+    return value;
+}
+
 static void dg_submit_simple(DgClientApp *app, DgCommandDomain domain, DgCommandType type)
 {
     DgClientCommand command;
@@ -155,6 +166,47 @@ static void dg_page_update(DgPage *page, DgClientApp *app, const DgInputFrame *i
             snprintf(command.data.guess, sizeof(command.data.guess), "cat");
             dg_client_app_submit(app, command);
         }
+        if (input->toggle_visibility) {
+            app->online.config_is_public = !app->online.config_is_public;
+        }
+        if (input->max_players_delta != 0) {
+            uint32_t minimum = app->online.has_room
+                ? app->online.room.participant_count
+                : 1u;
+            if (minimum < 1u) {
+                minimum = 1u;
+            }
+            int next = (int)app->online.config_max_players + input->max_players_delta;
+            app->online.config_max_players = (uint32_t)dg_page_clamp_int(next, (int)minimum, DG_ROOM_PLAYER_MAX);
+        }
+        if (input->configure_submit) {
+            dg_submit_simple(app, DG_COMMAND_ONLINE, DG_COMMAND_ONLINE_CONFIGURE_ROOM);
+        }
+        if (input->kick_cycle != 0) {
+            size_t count = dg_client_kickable_count(app);
+            if (count > 0u) {
+                size_t selected = app->online.kick_target_index;
+                app->online.kick_target_index =
+                    (size_t)(((int)selected + input->kick_cycle + (int)count) % (int)count);
+            }
+        }
+        if (input->kick) {
+            const DgParticipantView *target = dg_client_kickable_at(app, app->online.kick_target_index);
+            if (target != NULL) {
+                DgClientCommand command;
+                memset(&command, 0, sizeof(command));
+                command.domain = DG_COMMAND_ONLINE;
+                command.type = DG_COMMAND_ONLINE_KICK_PLAYER;
+                command.data.target_participant_id = target->participant_id;
+                dg_client_app_submit(app, command);
+            }
+        }
+        if (input->leave_room) {
+            dg_submit_simple(app, DG_COMMAND_ONLINE, DG_COMMAND_ONLINE_LEAVE_ROOM);
+        }
+        if (input->end_game) {
+            dg_submit_simple(app, DG_COMMAND_ONLINE, DG_COMMAND_ONLINE_END_GAME);
+        }
     }
 }
 
@@ -167,13 +219,14 @@ static void dg_render_heading(DgSurface *target, const char *title, const char *
 static void dg_render_help(DgSurface *target)
 {
     dg_render_heading(target, "ASCII Draw & Guess", "Architecture-first playable vertical slice");
-    dg_surface_box(target, (TgRecti){3, 7, 62, 14}, DG_COLOR_MUTED, DG_COLOR_PANEL);
+    dg_surface_box(target, (TgRecti){3, 7, 62, 16}, DG_COLOR_MUTED, DG_COLOR_PANEL);
     dg_surface_put_text(target, 5, 9, "1-9        switch persistent page slots", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
     dg_surface_put_text(target, 5, 11, "Arrows/WASD move the active canvas cursor", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
     dg_surface_put_text(target, 5, 13, "Space/Enter draw    P next brush    C clear local", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
     dg_surface_put_text(target, 5, 15, "Lobby: C connect, N create, L list, W/S select, J join", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
-    dg_surface_put_text(target, 5, 17, "Room: T start, G submit demo guess", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
-    dg_surface_put_text(target, 5, 19, "Q/Esc       quit", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
+    dg_surface_put_text(target, 5, 17, "Room: T start, G demo guess, X leave", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
+    dg_surface_put_text(target, 5, 19, "Room owner: V/=/- configure, F apply, ,/. K kick, E end game", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
+    dg_surface_put_text(target, 5, 21, "Q/Esc       quit", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
 }
 
 static uint32_t dg_canvas_color(uint8_t color)
@@ -353,15 +406,50 @@ static void dg_render_room(const DgClientApp *app, DgSurface *target)
         7
     );
 
+    bool is_owner = app->online.room.owner_participant_id == app->online.self_participant_id;
+
     int panel_x = 54;
     if (panel_x + 28 < target->width) {
-        dg_surface_box(target, (TgRecti){panel_x, 7, 28, 14}, DG_COLOR_MUTED, DG_COLOR_PANEL);
+        dg_surface_box(target, (TgRecti){panel_x, 7, 28, 21}, DG_COLOR_MUTED, DG_COLOR_PANEL);
         dg_surface_put_text(target, panel_x + 2, 9, "T start", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
         dg_surface_put_text(target, panel_x + 2, 11, "Space draw / P brush", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
         dg_surface_put_text(target, panel_x + 2, 13, "G demo guess", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
         char brush[32];
         snprintf(brush, sizeof(brush), "Brush: '%c'", app->online.brushes[app->online.brush_index]);
-        dg_surface_put_text(target, panel_x + 2, 16, brush, DG_COLOR_ACCENT, DG_COLOR_PANEL, DG_STYLE_BOLD);
+        dg_surface_put_text(target, panel_x + 2, 15, brush, DG_COLOR_ACCENT, DG_COLOR_PANEL, DG_STYLE_BOLD);
+        dg_surface_put_text(target, panel_x + 2, 17, "X leave room", DG_COLOR_TEXT, DG_COLOR_PANEL, 0u);
+        if (is_owner) {
+            dg_surface_put_text(target, panel_x + 2, 19, "V/=/-/F configure  K kick  E end", DG_COLOR_WARN, DG_COLOR_PANEL, 0u);
+        }
+    }
+
+    int status_y = target->height - 5;
+    if (is_owner && status_y > 21) {
+        char config_line[96];
+        snprintf(
+            config_line,
+            sizeof(config_line),
+            "Pending config: %s | max %u players (V/=/- adjust, F apply)",
+            app->online.config_is_public ? "public" : "private",
+            (unsigned)app->online.config_max_players
+        );
+        dg_surface_put_text(target, 3, status_y, config_line, DG_COLOR_WARN, DG_COLOR_BG, 0u);
+
+        size_t kickable = dg_client_kickable_count(app);
+        char kick_line[96];
+        if (kickable == 0u) {
+            snprintf(kick_line, sizeof(kick_line), "No other players to kick");
+        } else {
+            const DgParticipantView *target_participant =
+                dg_client_kickable_at(app, app->online.kick_target_index);
+            snprintf(
+                kick_line,
+                sizeof(kick_line),
+                "Kick target (,/. cycle): %s",
+                target_participant != NULL ? target_participant->display_name : "?"
+            );
+        }
+        dg_surface_put_text(target, 3, status_y + 1, kick_line, DG_COLOR_WARN, DG_COLOR_BG, 0u);
     }
 }
 

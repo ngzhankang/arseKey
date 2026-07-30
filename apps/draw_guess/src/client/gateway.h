@@ -15,6 +15,20 @@ typedef struct DgOnlineGatewayOps {
         DgEventQueue *events
     );
     TgResult (*start_room)(void *state, uint64_t request_id, DgEventQueue *events);
+    TgResult (*configure_room)(
+        void *state,
+        uint64_t request_id,
+        const DgConfigureRoomRequest *config,
+        DgEventQueue *events
+    );
+    TgResult (*kick_player)(
+        void *state,
+        uint64_t request_id,
+        uint64_t target_participant_id,
+        DgEventQueue *events
+    );
+    TgResult (*leave_room)(void *state, uint64_t request_id, DgEventQueue *events);
+    TgResult (*end_game)(void *state, uint64_t request_id, DgEventQueue *events);
     TgResult (*draw)(
         void *state,
         uint64_t request_id,
@@ -45,6 +59,20 @@ TgResult dg_gateway_join_room(
     DgEventQueue *events
 );
 TgResult dg_gateway_start_room(DgOnlineGateway gateway, uint64_t request_id, DgEventQueue *events);
+TgResult dg_gateway_configure_room(
+    DgOnlineGateway gateway,
+    uint64_t request_id,
+    const DgConfigureRoomRequest *config,
+    DgEventQueue *events
+);
+TgResult dg_gateway_kick_player(
+    DgOnlineGateway gateway,
+    uint64_t request_id,
+    uint64_t target_participant_id,
+    DgEventQueue *events
+);
+TgResult dg_gateway_leave_room(DgOnlineGateway gateway, uint64_t request_id, DgEventQueue *events);
+TgResult dg_gateway_end_game(DgOnlineGateway gateway, uint64_t request_id, DgEventQueue *events);
 TgResult dg_gateway_draw(
     DgOnlineGateway gateway,
     uint64_t request_id,

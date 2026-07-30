@@ -911,6 +911,7 @@ TgResult dg_protocol_encode_room_delta(
         (message->participant_removed ? 16u : 0u);
     dg_writer_u8(&writer, flags);
     dg_writer_string(&writer, message->description, sizeof(message->description));
+    dg_writer_string(&writer, message->participant_display_name, sizeof(message->participant_display_name));
     if (message->has_draw) dg_encode_operation(&writer, &message->draw);
     return dg_writer_result(&writer, length);
 }
@@ -938,6 +939,7 @@ TgResult dg_protocol_decode_room_delta(
     message->participant_connected = (flags & 8u) != 0u;
     message->participant_removed = (flags & 16u) != 0u;
     dg_reader_string(&reader, message->description, sizeof(message->description));
+    dg_reader_string(&reader, message->participant_display_name, sizeof(message->participant_display_name));
     if (message->has_draw) dg_decode_operation(&reader, &message->draw);
     return dg_reader_result(&reader);
 }

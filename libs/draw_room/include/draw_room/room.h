@@ -81,6 +81,12 @@ typedef struct DgRoomEffect {
     bool has_connection_change;
     bool participant_connected;
     bool removed_player;
+    /* only meaningful alongside has_connection_change && participant_connected
+     * && !removed_player (i.e. a brand-new join): the wire delta can't carry
+     * a full DgParticipantView, so this is what lets a peer's client append
+     * the new participant to its local roster instead of only learning
+     * about them on next full snapshot. */
+    char participant_display_name[32];
     bool clear_canvas;
     bool has_draw;
     DgDrawOperation draw;
